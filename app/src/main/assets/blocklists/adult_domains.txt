@@ -1,0 +1,30 @@
+# Focus Lock bundled adult domain starter list (sample).
+# This is a minimal offline starter list; production should use a vetted, updated list.
+pornhub.com
+www.pornhub.com
+xvideos.com
+www.xvideos.com
+xnxx.com
+www.xnxx.com
+xhamster.com
+www.xhamster.com
+redtube.com
+www.redtube.com
+youporn.com
+www.youporn.com
+onlyfans.com
+www.onlyfans.com
+brazzers.com
+www.brazzers.com
+chaturbate.com
+www.chaturbate.com
+livejasmin.com
+www.livejasmin.com
+spankbang.com
+www.spankbang.com
+rule34.xxx
+www.rule34.xxx
+nhentai.net
+www.nhentai.net
+hanime.tv
+www.hanime.tv

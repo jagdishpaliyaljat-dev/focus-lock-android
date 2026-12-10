@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fallback theme for pre-Compose or system UI -->
+    <style name="Theme.FocusLock" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/emerald_400</item>
+        <item name="colorPrimaryContainer">@color/emerald_600</item>
+        <item name="colorSecondary">@color/emerald_300</item>
+        <item name="colorSurface">@color/navy_900</item>
+        <item name="colorBackground">@color/navy_950</item>
+        <item name="colorOnPrimary">@color/navy_950</item>
+        <item name="colorOnSurface">@color/white</item>
+        <item name="android:statusBarColor">@color/navy_950</item>
+        <item name="android:navigationBarColor">@color/navy_950</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <style name="Theme.FocusLock.LockScreen" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">false</item>
+    </style>
+</resources>

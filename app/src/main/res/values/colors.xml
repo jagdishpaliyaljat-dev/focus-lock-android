@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navy Background Palette -->
+    <color name="navy_950">#0B1020</color>  <!-- Main background -->
+    <color name="navy_900">#111827</color>  <!-- Surface / Cards -->
+    <color name="navy_800">#1F2937</color>  <!-- Elevated surfaces -->
+    <color name="navy_700">#374151</color>  <!-- Borders, dividers -->
+
+    <!-- Emerald Accent Palette -->
+    <color name="emerald_50">#ECFDF5</color>
+    <color name="emerald_100">#D1FAE5</color>
+    <color name="emerald_200">#A7F3D0</color>
+    <color name="emerald_300">#6EE7B7</color>
+    <color name="emerald_400">#34D399</color>  <!-- Primary accent -->
+    <color name="emerald_500">#10B981</color>  <!-- Primary brand -->
+    <color name="emerald_600">#059669</color>  <!-- Primary container -->
+    <color name="emerald_700">#047857</color>
+    <color name="emerald_800">#065F46</color>
+    <color name="emerald_900">#064E3B</color>
+
+    <!-- Semantic Colors -->
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    <color name="transparent">#00000000</color>
+
+    <color name="error">#EF4444</color>
+    <color name="error_container">#7F1D1D</color>
+    <color name="on_error">#FFFFFF</color>
+
+    <color name="warning">#F59E0B</color>
+    <color name="warning_container">#78350F</color>
+    <color name="on_warning">#000000</color>
+
+    <color name="success">#10B981</color>
+    <color name="success_container">#064E3B</color>
+    <color name="on_success">#FFFFFF</color>
+
+    <!-- Glass Card Overlay -->
+    <color name="glass_overlay">#1FFFFFFF</color>  <!-- 12% white -->
+    <color name="glass_border">#2FFFFFFF</color>  <!-- 18% white -->
+    <color name="glass_shadow">#33000000</color>  <!-- 20% black -->
+</resources>
