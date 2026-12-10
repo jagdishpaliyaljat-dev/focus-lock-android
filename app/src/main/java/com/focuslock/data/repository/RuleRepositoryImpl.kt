@@ -23,9 +23,13 @@ class RuleRepositoryImpl @Inject constructor(
 
     override suspend fun getRuleById(id: String): Rule? = ruleDao.getById(id)?.let(Rule::fromEntity)
 
-    override suspend fun saveRule(rule: Rule) = ruleDao.insert(rule.toEntity())
+    override suspend fun saveRule(rule: Rule) {
+        ruleDao.insert(rule.toEntity())
+    }
 
-    override suspend fun deleteRule(id: String) = ruleDao.deleteById(id)
+    override suspend fun deleteRule(id: String) {
+        ruleDao.deleteById(id)
+    }
 
     override suspend fun setRuleEnabled(id: String, enabled: Boolean) {
         ruleDao.setEnabled(id, enabled, System.currentTimeMillis())
