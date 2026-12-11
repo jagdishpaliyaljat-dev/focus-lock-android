@@ -41,6 +41,8 @@ class GeofenceManager @Inject constructor(
                 .setCircularRegion(rule.latitude, rule.longitude, rule.radiusMeters.toFloat())
                 .setExpirationDuration(Geofence.NEVER_EXPIRE)
                 .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
+                // Faster delivery matters for small radii (30-40m); default is minutes.
+                .setNotificationResponsiveness(30_000)
                 .build()
         }
 

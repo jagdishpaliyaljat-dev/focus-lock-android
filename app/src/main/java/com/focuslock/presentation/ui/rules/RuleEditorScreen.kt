@@ -87,7 +87,7 @@ fun RuleEditorScreen(
                     Box(Modifier.weight(1f)) { LabeledField("Latitude", state.latitude, viewModel::updateLatitude, "0.0") }
                     Box(Modifier.weight(1f)) { LabeledField("Longitude", state.longitude, viewModel::updateLongitude, "0.0") }
                 }
-                LabeledField("Radius (100-2000m)", state.radiusMeters, viewModel::updateRadius, "200")
+                LabeledField("Radius (30-2000m)", state.radiusMeters, viewModel::updateRadius, "200")
                 LabeledField("WiFi SSID (optional backup trigger)", state.wifiSsid, viewModel::updateWifi, "Office_WiFi")
             }
         }
@@ -100,7 +100,7 @@ fun RuleEditorScreen(
                     Text("Location", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 }
                 Text(
-                    "Pick a place on the map and set radius (100m-2km). Geofence activates blocking when you enter.",
+                    "Pick a place on the map and set radius (30m-2km). Small radii (30-40m) need GPS accuracy; WiFi backup helps indoors.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF94A3B8)
                 )

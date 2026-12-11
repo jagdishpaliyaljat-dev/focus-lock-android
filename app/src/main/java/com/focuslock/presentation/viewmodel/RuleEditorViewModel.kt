@@ -105,7 +105,7 @@ class RuleEditorViewModel @Inject constructor(
         when {
             s.name.isBlank() -> { _uiState.value = s.copy(error = "Name is required"); return }
             lat == null || lng == null -> { _uiState.value = s.copy(error = "Invalid coordinates"); return }
-            radius == null || radius !in 100..2000 -> { _uiState.value = s.copy(error = "Radius must be 100-2000m"); return }
+            radius == null || radius !in 30..2000 -> { _uiState.value = s.copy(error = "Radius must be 30-2000m"); return }
         }
         viewModelScope.launch {
             _uiState.value = s.copy(isSaving = true, error = null)

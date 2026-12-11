@@ -86,7 +86,7 @@ fun MapPickerScreen(
     // Sensible default (India) when no point has been picked yet, instead of the Atlantic.
     var lat by remember { mutableDoubleStateOf(if (initialLat == 0.0) 20.5937 else initialLat) }
     var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
-    var radius by remember { mutableFloatStateOf(initialRadius.coerceIn(100, 2000).toFloat()) }
+    var radius by remember { mutableFloatStateOf(initialRadius.coerceIn(30, 2000).toFloat()) }
     var locating by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
@@ -212,11 +212,23 @@ fun MapPickerScreen(
 
         Column(modifier = Modifier.fillMaxWidth().background(Navy900).padding(20.dp)) {
             Text("Radius: ${radius.toInt()}m", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                listOf(30, 40, 50, 100, 200, 500).forEach { preset ->
+                    TextButton(onClick = { radius = preset.toFloat() }) {
+                        Text(
+                            "${preset}m",
+                            color = if (radius.toInt() == preset) Emerald500 else Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
             Slider(
                 value = radius,
                 onValueChange = { radius = it },
-                valueRange = 100f..2000f,
-                steps = 18,
+                valueRange = 30f..2000f,
+                // 10m increments between 30m and 2000m.
+                steps = 196,
                 colors = SliderDefaults.colors(thumbColor = Emerald500, activeTrackColor = Emerald500)
             )
             Text(
