@@ -31,8 +31,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        env:
-          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY || 'YOUR_GOOGLE_MAPS_API_KEY_HERE' }}
         run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Copy APK

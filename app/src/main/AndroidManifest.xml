@@ -61,11 +61,6 @@
             android:name="dagger.hilt.android.internal.ENTRY_POINT"
             android:value="com.focuslock.FocusLockApp" />
 
-        <!-- Google Maps API key: replace with your key in local/secure config -->
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="${MAPS_API_KEY}" />
-
         <!-- Main Activity -->
         <activity
             android:name=".presentation.ui.MainActivity"

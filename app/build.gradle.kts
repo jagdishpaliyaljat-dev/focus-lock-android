@@ -21,9 +21,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
-        manifestPlaceholders["MAPS_API_KEY"] = (project.findProperty("MAPS_API_KEY") as String?)
-            ?: System.getenv("MAPS_API_KEY")
-            ?: "YOUR_GOOGLE_MAPS_API_KEY_HERE"
     }
 
     buildTypes {
@@ -109,8 +106,7 @@ dependencies {
 
     // Location / Maps (Phase 3)
     implementation(libs.play.services.location)
-    implementation(libs.play.services.maps)
-    implementation(libs.maps.compose)
+    implementation(libs.osmdroid.android)
 
     // Logging
     implementation(libs.timber)
