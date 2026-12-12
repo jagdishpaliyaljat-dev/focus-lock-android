@@ -68,7 +68,7 @@ import kotlin.math.max
 
 @Composable
 fun InsightsScreen(
-    onBack: () -> Unit,
+    onBack: () -> Unit = {},
     viewModel: InsightsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -499,6 +499,7 @@ private fun TypeBreakdownCard(types: List<TypeStat>, total: Int) {
     }
 }
 
+@Composable
 private fun typeColor(type: BlockType, index: Int): Color {
     return when (type) {
         BlockType.APP_LAUNCH -> P.hero
