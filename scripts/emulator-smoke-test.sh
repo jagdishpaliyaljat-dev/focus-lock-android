@@ -68,7 +68,7 @@ python3 scripts/uiauto.py tap "Get started" 25
 sleep 8
 
 log "Verifying home screen renders"
-python3 scripts/uiauto.py exists "Create a focus place" 30
+python3 scripts/uiauto.py exists "CURRENT STREAK" 30
 
 log "Verifying blocking foreground service"
 adb shell dumpsys activity services "$PKG" > services.txt
