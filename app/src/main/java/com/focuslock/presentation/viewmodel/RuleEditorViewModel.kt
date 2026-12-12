@@ -8,6 +8,7 @@ import com.focuslock.domain.model.Rule
 import com.focuslock.domain.model.RuleSchedule
 import com.focuslock.domain.model.WeekDay
 import com.focuslock.service.location.GeofenceManager
+import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +27,8 @@ data class RuleEditorUiState(
     val blockedApps: List<String> = emptyList(),
     val blockedDomains: List<String> = emptyList(),
     val scheduleEnabled: Boolean = true,
-    val startMinute: Int = 9 * 60,
-    val endMinute: Int = 17 * 60,
+    val startMinute: Int = 0,
+    val endMinute: Int = 1439,
     val selectedDays: List<WeekDay> = WeekDay.entries.toList(),
     val isSaving: Boolean = false,
     val saved: Boolean = false,
@@ -38,6 +39,7 @@ data class RuleEditorUiState(
 class RuleEditorViewModel @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val geofenceManager: GeofenceManager,
+    private val locationStateRefresher: LocationStateRefresher,
     private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
@@ -95,6 +97,18 @@ class RuleEditorViewModel @Inject constructor(
         val current = _uiState.value.selectedDays.toMutableList()
         if (day in current) current.remove(day) else current.add(day)
         _uiState.value = _uiState.value.copy(selectedDays = current)
+    }
+
+    fun setScheduleEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(scheduleEnabled = enabled)
+    }
+
+    fun setScheduleWindow(startMinute: Int, endMinute: Int) {
+        _uiState.value = _uiState.value.copy(
+            scheduleEnabled = true,
+            startMinute = startMinute.coerceIn(0, 1439),
+            endMinute = endMinute.coerceIn(0, 1439)
+        )
     }
 
     fun save() {
@@ -157,6 +171,8 @@ class RuleEditorViewModel @Inject constructor(
             val toSave = if (weakening) candidate.copy(weakenedAt = System.currentTimeMillis()) else candidate.copy(weakenedAt = null)
             ruleRepository.saveRule(toSave)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+            // Activate immediately if the user is standing inside the zone they just saved.
+            locationStateRefresher.requestRefresh(freshFix = true)
             val msg = if (weakening) "Rule saved. Weakening will take effect after 24h (pending enforcement in full scheduler)." else null
             _uiState.value = _uiState.value.copy(isSaving = false, saved = true, error = msg)
         }

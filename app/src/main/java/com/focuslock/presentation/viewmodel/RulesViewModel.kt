@@ -7,6 +7,7 @@ import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.Rule
 import com.focuslock.domain.model.RuleSchedule
 import com.focuslock.service.location.GeofenceManager
+import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +26,7 @@ data class RulesUiState(
 class RulesViewModel @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val geofenceManager: GeofenceManager,
+    private val locationStateRefresher: LocationStateRefresher,
     private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
@@ -50,6 +52,7 @@ class RulesViewModel @Inject constructor(
             if (weakening) ruleRepository.setRuleWeakened(id)
             ruleRepository.setRuleEnabled(id, enabled)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+            if (enabled) locationStateRefresher.requestRefresh(freshFix = true)
         }
     }
 

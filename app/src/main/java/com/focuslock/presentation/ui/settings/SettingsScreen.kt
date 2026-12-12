@@ -1,5 +1,12 @@
 package com.focuslock.presentation.ui.settings
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -17,20 +25,29 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.presentation.ui.components.GlassCard
 import com.focuslock.presentation.ui.theme.Emerald500
 import com.focuslock.presentation.ui.theme.Navy700
 import com.focuslock.presentation.ui.theme.Navy950
 import com.focuslock.presentation.viewmodel.SettingsViewModel
+import com.focuslock.util.PermissionUtils
 
 @Composable
 fun SettingsScreen(
@@ -41,6 +58,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val pinChallengePending by viewModel.pinChallengePending.collectAsStateWithLifecycle()
+    val activeRules by viewModel.activeRuleCount.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val vpnPrepareLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
@@ -91,6 +109,11 @@ fun SettingsScreen(
                 Text(message!!, color = Color(0xFFFCD34D), style = MaterialTheme.typography.bodyMedium)
             }
         }
+
+        ProtectionStatusCard(
+            activeRules = activeRules,
+            onRecheck = { viewModel.refreshProtectionState() }
+        )
 
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column {
@@ -248,13 +271,153 @@ fun SettingsScreen(
             Column {
                 Text("About", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Spacer(Modifier.height(6.dp))
-                Text("Focus Lock v1.0.0", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFCBD5E1))
+                Text("Focus Lock v1.0.3", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFCBD5E1))
                 Text("Offline-first. No tracking. No accounts.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
             }
         }
 
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun ProtectionStatusCard(activeRules: Int, onRecheck: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var status by remember { mutableStateOf(readProtectionStatus(context)) }
+
+    // Re-check whenever the user returns from a system permission screen.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                status = readProtectionStatus(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { status = readProtectionStatus(context) }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Text("Protection Check", style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "App blocking needs Accessibility + Display over apps + Location. If any item is \u2715, blocked apps will not lock.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF94A3B8)
+            )
+            Spacer(Modifier.height(10.dp))
+
+            ProtectionRow("Accessibility service", status.accessibility) {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            ProtectionRow("Display over apps (overlay)", status.overlay) {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }
+            ProtectionRow("Precise location", status.fineLocation) {
+                locationLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+            ProtectionRow("Background location (Allow all the time)", status.backgroundLocation) {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }
+            ProtectionRow("Battery optimization disabled", status.batteryExempt) {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Active rules now: $activeRules",
+                    color = if (activeRules > 0) Emerald500 else Color(0xFFFCD34D),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onRecheck) {
+                    Text("Re-check", color = Emerald500, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (activeRules == 0) {
+                Text(
+                    "No rule is active right now. Open a rule that is inside its scheduled days/time, or use Re-check while you are at the saved place.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF94A3B8)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "If all items above are \u2713 but a blocked app still opens, disable and re-enable the Accessibility service, then reopen the app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF64748B)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProtectionRow(label: String, ok: Boolean, onFix: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (ok) "\u2713" else "\u2715",
+            color = if (ok) Emerald500 else Color(0xFFF87171),
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            color = Color(0xFFE2E8F0),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        if (!ok) {
+            TextButton(onClick = onFix) {
+                Text("Fix", color = Emerald500, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private data class ProtectionStatus(
+    val accessibility: Boolean,
+    val overlay: Boolean,
+    val fineLocation: Boolean,
+    val backgroundLocation: Boolean,
+    val batteryExempt: Boolean
+)
+
+private fun readProtectionStatus(context: android.content.Context): ProtectionStatus {
+    val fine = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val power = context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager
+    return ProtectionStatus(
+        accessibility = PermissionUtils.isAccessibilityEnabled(context),
+        overlay = Settings.canDrawOverlays(context),
+        fineLocation = fine,
+        backgroundLocation = PermissionUtils.hasBackgroundLocation(context),
+        batteryExempt = power.isIgnoringBatteryOptimizations(context.packageName)
+    )
 }
 
 @Composable

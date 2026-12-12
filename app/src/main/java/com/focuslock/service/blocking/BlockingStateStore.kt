@@ -1,22 +1,25 @@
 package com.focuslock.service.blocking
 
+import android.os.SystemClock
 import com.focuslock.data.repository.RuleRepository
 import com.focuslock.domain.model.Rule
 import com.focuslock.service.security.SecurityStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * In-memory snapshot for fast (<300ms) foreground-app blocking decisions.
- * Phase 2: blocks when rule is enabled and schedule is active now.
- * Phase 3: will also require location/geofence active state.
+ * In-memory snapshot for fast foreground-app blocking decisions.
+ * A rule blocks only when its location/WiFi trigger is active AND its schedule is active.
+ * The emergency bypass timestamp is cached so accessibility events never touch the disk.
  */
 @Singleton
 class BlockingStateStore @Inject constructor(
@@ -34,9 +37,23 @@ class BlockingStateStore @Inject constructor(
     @Volatile
     private var rulesSnapshot: List<Rule> = emptyList()
 
-    private val locationActiveRuleIds = ConcurrentHashMap.newKeySet<String>() // Phase 3 fills this
+    @Volatile
+    private var emergencyUnlockUntil: Long = 0L
+
+    private val _activeRuleCount = MutableStateFlow(0)
+
+    /** Live count of rules whose location trigger and schedule are active right now. */
+    val activeRuleCount: StateFlow<Int> = _activeRuleCount.asStateFlow()
+
+    private val locationActiveRuleIds = ConcurrentHashMap.newKeySet<String>()
 
     fun start() {
+        scope.launch {
+            securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
+                emergencyUnlockUntil = until
+                refresh()
+            }
+        }
         scope.launch {
             ruleRepository.getEnabledRules().collectLatest { rules ->
                 rulesSnapshot = rules
@@ -45,33 +62,18 @@ class BlockingStateStore @Inject constructor(
         }
     }
 
+    @Synchronized
     fun refresh() {
-        val emergencyActive = runCatching { runBlocking { securityStateStore.isEmergencyUnlockActive() } }.getOrDefault(false)
-        if (emergencyActive) {
-            blockedPackages = emptySet()
-            activeRuleNames = emptyMap()
-            return
-        }
-        val nowBlocked = mutableSetOf<String>()
-        val reasons = mutableMapOf<String, String>()
-        for (rule in rulesSnapshot) {
-            val scheduleActive = rule.schedule.isActiveNow()
-            val locationActive = locationActiveRuleIds.contains(rule.id)
-            // Phase 3: location/geofence (or WiFi trigger) is the primary activation signal.
-            // Schedule constrains when the rule may be active.
-            // Fallback: if no location has ever been registered as active but the user has no
-            // geofence capability (permission missing) we do NOT auto-activate; manual testing can
-            // be done by using "Use current location" + geofence enter.
-            val isActive = locationActive && scheduleActive
-            if (isActive) {
-                rule.blockedAppPackages.forEach { pkg ->
-                    nowBlocked += pkg
-                    reasons[pkg] = rule.name
-                }
-            }
-        }
-        blockedPackages = nowBlocked
-        activeRuleNames = reasons
+        val remaining = emergencyUnlockUntil - SystemClock.elapsedRealtime()
+        val emergencyActive = remaining in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
+        val result = computeBlocked(
+            rules = rulesSnapshot,
+            locationActiveIds = locationActiveRuleIds.toSet(),
+            emergencyActive = emergencyActive
+        )
+        blockedPackages = result.blockedPackages
+        activeRuleNames = result.reasons
+        _activeRuleCount.value = result.activeRuleIds.size
     }
 
     fun setLocationActive(ruleId: String, active: Boolean) {
@@ -84,4 +86,37 @@ class BlockingStateStore @Inject constructor(
     fun reasonFor(packageName: String): String? = activeRuleNames[packageName]
 
     fun snapshotPackages(): Set<String> = blockedPackages
+
+    companion object {
+        internal data class Evaluation(
+            val blockedPackages: Set<String>,
+            val reasons: Map<String, String>,
+            val activeRuleIds: Set<String>
+        )
+
+        internal fun computeBlocked(
+            rules: List<Rule>,
+            locationActiveIds: Set<String>,
+            emergencyActive: Boolean
+        ): Evaluation {
+            if (emergencyActive) return Evaluation(emptySet(), emptyMap(), emptySet())
+
+            val blocked = mutableSetOf<String>()
+            val reasons = mutableMapOf<String, String>()
+            val activeIds = mutableSetOf<String>()
+
+            for (rule in rules) {
+                if (!rule.isEnabled) continue
+                if (!locationActiveIds.contains(rule.id)) continue
+                if (!rule.schedule.isActiveNow()) continue
+
+                activeIds += rule.id
+                rule.blockedAppPackages.forEach { pkg ->
+                    blocked += pkg
+                    reasons[pkg] = rule.name
+                }
+            }
+            return Evaluation(blocked, reasons, activeIds)
+        }
+    }
 }

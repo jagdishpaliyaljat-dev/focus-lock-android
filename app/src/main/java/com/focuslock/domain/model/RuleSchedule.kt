@@ -10,7 +10,10 @@ data class RuleSchedule(
     val days: List<WeekDay> = WeekDay.values().toList()
 ) {
     fun isActiveNow(): Boolean {
-        if (!enabled) return false
+        // A disabled time window means "no restriction" (always active), matching
+        // getDisplayString() and the editor copy. Previously this returned false,
+        // which silently disabled the whole rule.
+        if (!enabled) return true
         val now = java.util.Calendar.getInstance()
         val currentMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
         val today = WeekDay.current()

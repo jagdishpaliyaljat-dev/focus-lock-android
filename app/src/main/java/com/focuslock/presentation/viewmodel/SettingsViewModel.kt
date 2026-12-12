@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.Settings
+import com.focuslock.service.blocking.BlockingStateStore
+import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.PinHasher
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,8 +19,18 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val blockingStateStore: BlockingStateStore,
+    private val locationStateRefresher: LocationStateRefresher
 ) : ViewModel() {
+
+    /** Live count of rules whose location trigger and schedule are active. */
+    val activeRuleCount = blockingStateStore.activeRuleCount
+
+    fun refreshProtectionState() {
+        blockingStateStore.refresh()
+        locationStateRefresher.requestRefresh(freshFix = true)
+    }
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()

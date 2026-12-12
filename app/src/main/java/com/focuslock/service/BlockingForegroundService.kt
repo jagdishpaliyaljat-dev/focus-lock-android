@@ -15,9 +15,9 @@ import com.focuslock.R
 import com.focuslock.data.repository.RuleRepository
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.presentation.ui.MainActivity
-import com.focuslock.presentation.ui.lockscreen.LockOverlayActivity
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.GeofenceManager
+import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.location.WifiTriggerMonitor
 import com.focuslock.util.PermissionUtils
 import com.focuslock.domain.model.BlockLog
@@ -25,6 +25,7 @@ import com.focuslock.domain.model.BlockType
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -39,9 +40,12 @@ class BlockingForegroundService : Service() {
     @Inject lateinit var wifiTriggerMonitor: WifiTriggerMonitor
     @Inject lateinit var ruleRepository: RuleRepository
     @Inject lateinit var geofenceManager: GeofenceManager
+    @Inject lateinit var locationStateRefresher: LocationStateRefresher
     @Inject lateinit var blockLogRepository: BlockLogRepository
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var monitorJob: Job? = null
+    private var lastTamperNoticeAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,24 +65,53 @@ class BlockingForegroundService : Service() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
+            val notification = buildNotification()
+            val desiredTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            runCatching {
+                startForeground(NOTIFICATION_ID, notification, desiredTypes)
+            }.onFailure { t ->
+                // Android 14 can refuse a location-type FGS started from the background
+                // (e.g. BOOT_COMPLETED without background location). Blocking still works
+                // with dataSync; geofences are delivered by Play Services independently.
+                Timber.w(t, "Location FGS type unavailable; falling back to dataSync")
+                runCatching {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                }.onFailure { fallback ->
+                    Timber.e(fallback, "Unable to start foreground service")
+                }
+            }
         } else {
             startForeground(NOTIFICATION_ID, buildNotification())
         }
         Timber.d("BlockingForegroundService started")
 
-        scope.launch {
-            runCatching {
-                geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
-                wifiTriggerMonitor.evaluateWifi()
-            }.onFailure { Timber.e(it, "Failed initial geofence/wifi sync") }
+        // onStartCommand can fire repeatedly (activity recreation, boot + app open).
+        // Keep exactly one monitor loop instead of spawning duplicates.
+        monitorJob?.cancel()
+        monitorJob = scope.launch {
+            runCatching { geofenceManager.registerRules(ruleRepository.getEnabledRulesSync()) }
+                .onFailure { Timber.e(it, "Failed initial geofence sync") }
+            wifiTriggerMonitor.evaluateWifi()
+            // Recover state immediately if the app restarted while already inside a zone.
+            runCatching { locationStateRefresher.refreshNow(freshFix = true) }
+                .onFailure { Timber.w(it, "Initial location refresh failed") }
+
+            var lastLocationRefresh = 0L
             while (true) {
                 blockingStateStore.refresh() // schedule/location state changes over time
                 checkTamper()
+
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastLocationRefresh >= 60_000L) {
+                    lastLocationRefresh = now
+                    runCatching { locationStateRefresher.refreshNow(freshFix = false) }
+                        .onFailure { Timber.w(it, "Periodic location refresh failed") }
+                }
                 delay(30_000L)
             }
         }
@@ -101,33 +134,72 @@ class BlockingForegroundService : Service() {
             description = "Keeps Focus Lock active for blocking and location rules"
             setShowBadge(false)
         }
+        val alerts = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "Protection Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Warns when blocking permissions are disabled"
+        }
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(channel)
+        manager.createNotificationChannel(alerts)
     }
 
-    private fun checkTamper() {
-        val enabledRules = runCatching { kotlinx.coroutines.runBlocking { ruleRepository.getEnabledRulesSync() } }.getOrDefault(emptyList())
+    private suspend fun checkTamper() {
+        val enabledRules = runCatching { ruleRepository.getEnabledRulesSync() }.getOrDefault(emptyList())
         if (enabledRules.isEmpty()) return
 
         val accessibilityOk = PermissionUtils.isAccessibilityEnabled(this)
         val hasBackgroundLocation = PermissionUtils.hasBackgroundLocation(this)
-        if (!accessibilityOk || !hasBackgroundLocation) {
-            val reason = when {
-                !accessibilityOk && !hasBackgroundLocation -> "Accessibility and background location were disabled."
-                !accessibilityOk -> "Accessibility service was disabled."
-                else -> "Background location permission was disabled."
+        if (accessibilityOk && hasBackgroundLocation) {
+            runCatching {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.cancel(ALERT_NOTIFICATION_ID)
             }
-            scope.launch {
-                runCatching {
-                    blockLogRepository.logBlock(BlockLog(ruleId = null, type = BlockType.PERMISSION_DISABLED, targetPackage = null, targetDomain = null))
-                }
-            }
-            val intent = android.content.Intent(this, LockOverlayActivity::class.java).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(LockOverlayActivity.EXTRA_REASON, "$reason Re-enable protection.")
-            }
-            runCatching { startActivity(intent) }
+            return
         }
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastTamperNoticeAt < 10 * 60_000L) return
+        lastTamperNoticeAt = now
+
+        val reason = when {
+            !accessibilityOk && !hasBackgroundLocation -> "Accessibility and background location were disabled."
+            !accessibilityOk -> "Accessibility service was disabled."
+            else -> "Background location permission was disabled."
+        }
+        Timber.w("Protection degraded: $reason")
+
+        runCatching {
+            blockLogRepository.logBlock(
+                BlockLog(
+                    ruleId = null,
+                    type = BlockType.PERMISSION_DISABLED,
+                    targetPackage = null,
+                    targetDomain = null
+                )
+            )
+        }
+        showProtectionAlert(reason)
+    }
+
+    private fun showProtectionAlert(reason: String) {
+        val openIntent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 1, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle("Focus Lock protection is off")
+            .setContentText("$reason Tap to fix in Settings.")
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.notify(ALERT_NOTIFICATION_ID, notification) }
     }
 
     private fun buildNotification(): Notification {
@@ -148,12 +220,16 @@ class BlockingForegroundService : Service() {
 
     companion object {
         const val CHANNEL_ID = "focus_lock_protection"
+        const val ALERT_CHANNEL_ID = "focus_lock_alerts"
         const val NOTIFICATION_ID = 1001
+        const val ALERT_NOTIFICATION_ID = 1002
         const val ACTION_STOP = "com.focuslock.action.STOP_PROTECTION"
 
         fun start(context: Context) {
-            val intent = Intent(context, BlockingForegroundService::class.java)
-            context.startForegroundService(intent)
+            runCatching {
+                val intent = Intent(context, BlockingForegroundService::class.java)
+                context.startForegroundService(intent)
+            }.onFailure { Timber.w(it, "Could not start BlockingForegroundService") }
         }
 
         fun stop(context: Context) {

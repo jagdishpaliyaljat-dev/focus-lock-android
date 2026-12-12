@@ -23,7 +23,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -164,6 +167,27 @@ fun RuleEditorScreen(
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Schedule", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Use time window", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (state.scheduleEnabled) "Blocking only inside the window below."
+                            else "Always active whenever you are at this place.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    Switch(
+                        checked = state.scheduleEnabled,
+                        onCheckedChange = viewModel::setScheduleEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Emerald500,
+                            uncheckedThumbColor = Color(0xFFCBD5E1),
+                            uncheckedTrackColor = Navy800
+                        )
+                    )
+                }
                 Text("Active days (tap to toggle)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WeekDay.entries.take(4).forEach { day ->
@@ -175,11 +199,45 @@ fun RuleEditorScreen(
                         DayChip(day = day, selected = day in state.selectedDays, onClick = { viewModel.toggleDay(day) })
                     }
                 }
-                Text(
-                    "Time window: ${formatMinutes(state.startMinute)} - ${formatMinutes(state.endMinute)} (time picker UI in Phase 3 polish)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF94A3B8)
-                )
+                if (state.scheduleEnabled) {
+                    Text(
+                        "Time window: ${formatMinutes(state.startMinute)} - ${formatMinutes(state.endMinute)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("All day", 0, 1439),
+                            Triple("9-5", 9 * 60, 17 * 60),
+                            Triple("Evening", 18 * 60, 23 * 60)
+                        ).forEach { (label, start, end) ->
+                            val selected = state.startMinute == start && state.endMinute == end
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.setScheduleWindow(start, end) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Emerald500.copy(alpha = 0.2f),
+                                    selectedLabelColor = Emerald500,
+                                    containerColor = Navy800,
+                                    labelColor = Color(0xFF94A3B8)
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    selectedBorderColor = Emerald500,
+                                    borderColor = Color(0xFF334155)
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        "Always active — no time restriction.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Emerald500
+                    )
+                }
             }
         }
 
