@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
@@ -333,7 +334,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("Focus Lock", style = MaterialTheme.typography.headlineSmall, color = P.onHero)
                 Spacer(Modifier.height(4.dp))
-                Text("Version 1.0.9 • Premium focus protection", style = MaterialTheme.typography.bodyMedium, color = P.heroMuted)
+                Text("Version 1.0.10 • Premium focus protection", style = MaterialTheme.typography.bodyMedium, color = P.heroMuted)
                 Spacer(Modifier.height(8.dp))
                 Text("Offline-first. No tracking. No accounts.", style = MaterialTheme.typography.bodySmall, color = P.heroMuted)
             }
@@ -474,34 +475,61 @@ private fun ProtectionStatusCard(activeRules: Int, onRecheck: () -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { status = readProtectionStatus(context) }
 
-    val issues = listOf(
-        status.accessibility,
-        status.overlay,
-        status.usageAccess,
-        status.location
-    ).count { !it }
+    val items = listOf(
+        ProtectionItem("Accessibility", "Blocks apps/sites instantly", status.accessibility, Icons.Rounded.Shield) {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        },
+        ProtectionItem("Display over apps", "Shows protection prompts", status.overlay, Icons.Rounded.Smartphone) {
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+        },
+        ProtectionItem("Usage access", "Detects blocked app launches", status.usageAccess, Icons.Rounded.Schedule) {
+            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        },
+        ProtectionItem("Location", "Turns rules on at your place", status.location, Icons.Rounded.LocationOn) {
+            locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        },
+        ProtectionItem("Battery unrestricted", "Keeps protection alive", status.batteryUnrestricted, Icons.Rounded.Refresh) {
+            try { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        },
+        ProtectionItem("VPN / DNS filter", "Blocks websites & adult content", status.vpnPrepared, Icons.Rounded.VpnKey) {
+            val prepare = android.net.VpnService.prepare(context)
+            if (prepare != null) context.startActivity(prepare)
+            else context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
+        }
+    )
+    val readyCount = items.count { it.ok }
+    val total = items.size
+    val allReady = readyCount == total
 
     InkCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Top) {
             Box(
-                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(if (issues == 0) P.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)),
+                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
+                    .background(if (allReady) P.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
-                    tint = if (issues == 0) P.accent else Color(0xFFFFB4AB),
-                    modifier = Modifier.size(22.dp)
+                    tint = if (allReady) P.accent else Color(0xFFFFD7A6),
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Eyebrow("Protection status", color = P.heroMuted)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (allReady) "All systems ready" else "Setup needed",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = P.onHero
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (issues == 0) "All systems ready" else "$issues item${if (issues == 1) "" else "s"} need attention",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = P.onHero
+                    if (allReady) "Your focus shield is fully armed." else "${total - readyCount} item${if (total - readyCount == 1) "" else "s"} need attention for full protection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = P.heroMuted
                 )
             }
             Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.08f), modifier = Modifier.clickable {
@@ -511,66 +539,77 @@ private fun ProtectionStatusCard(activeRules: Int, onRecheck: () -> Unit) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Recheck", tint = P.onHero, modifier = Modifier.padding(10.dp).size(18.dp))
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = "Active rules: $activeRules  ·  Engine: ${if (status.accessibility) "ready" else "waiting for Accessibility"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = P.heroMuted
-        )
-        Spacer(Modifier.height(14.dp))
-        Surface(shape = RoundedCornerShape(18.dp), color = Color.White.copy(alpha = 0.06f)) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                ProtectionRow("Accessibility service", status.accessibility) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
-                ProtectionRow("Display over apps", status.overlay) {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-                }
-                ProtectionRow("Usage access", status.usageAccess) {
-                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                }
-                ProtectionRow("Location permission", status.location) {
-                    locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }
-                ProtectionRow("Battery unrestricted", status.batteryUnrestricted) {
-                    try { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                    catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                }
-                ProtectionRow("VPN / DNS filtering", status.vpnPrepared) {
-                    val prepare = android.net.VpnService.prepare(context)
-                    if (prepare != null) context.startActivity(prepare)
-                    else context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
-                }
+
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusMetricPill("$readyCount/$total ready", allReady)
+            StatusMetricPill("$activeRules active rule${if (activeRules == 1) "" else "s"}", activeRules > 0)
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items.forEach { item ->
+                PremiumProtectionRow(item)
             }
         }
     }
 }
 
+private data class ProtectionItem(
+    val title: String,
+    val subtitle: String,
+    val ok: Boolean,
+    val icon: ImageVector,
+    val onFix: () -> Unit
+)
+
 @Composable
-private fun ProtectionRow(
-    label: String,
-    ok: Boolean,
-    onFix: () -> Unit
-) {
+private fun StatusMetricPill(text: String, positive: Boolean) {
+    Surface(
+        shape = CircleShape,
+        color = if (positive) P.accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (positive) P.accent else P.heroMuted,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun PremiumProtectionRow(item: ProtectionItem) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.size(8.dp).background(if (ok) P.accent else Color(0xFFFFB4AB), CircleShape)
-        )
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
+                .background(if (item.ok) P.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(item.icon, contentDescription = null, tint = if (item.ok) P.accent else P.heroMuted, modifier = Modifier.size(17.dp))
+        }
         Spacer(Modifier.width(12.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = P.onHero,
-            modifier = Modifier.weight(1f)
-        )
-        if (ok) {
-            Text("Ready", style = MaterialTheme.typography.labelMedium, color = P.heroMuted)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(item.title, style = MaterialTheme.typography.bodyMedium, color = P.onHero, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Text(item.subtitle, style = MaterialTheme.typography.labelSmall, color = P.heroMuted, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        if (item.ok) {
+            Surface(shape = CircleShape, color = P.accent.copy(alpha = 0.14f)) {
+                Text("Ready", style = MaterialTheme.typography.labelSmall, color = P.accent, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), fontWeight = FontWeight.SemiBold)
+            }
         } else {
-            TextButton(onClick = onFix) {
-                Text("Fix", color = Color(0xFFFFB4AB), fontWeight = FontWeight.SemiBold)
+            Surface(shape = CircleShape, color = Color(0xFFFFB4AB).copy(alpha = 0.16f), modifier = Modifier.clickable(onClick = item.onFix)) {
+                Text("Fix now", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFD7A6), modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), fontWeight = FontWeight.SemiBold)
             }
         }
     }
