@@ -333,7 +333,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("Focus Lock", style = MaterialTheme.typography.headlineSmall, color = P.onHero)
                 Spacer(Modifier.height(4.dp))
-                Text("Version 1.0.8 • Premium focus protection", style = MaterialTheme.typography.bodyMedium, color = P.heroMuted)
+                Text("Version 1.0.9 • Premium focus protection", style = MaterialTheme.typography.bodyMedium, color = P.heroMuted)
                 Spacer(Modifier.height(8.dp))
                 Text("Offline-first. No tracking. No accounts.", style = MaterialTheme.typography.bodySmall, color = P.heroMuted)
             }

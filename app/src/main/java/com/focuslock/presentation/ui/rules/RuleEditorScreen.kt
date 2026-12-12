@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,7 +109,6 @@ fun RuleEditorScreen(
     val appLabels = remember(state.blockedApps) {
         state.blockedApps.map { resolveAppLabel(context, it) }
     }
-    val radius = 10f
     val hasLocation = (state.latitude.toDoubleOrNull() ?: 0.0) != 0.0 ||
         (state.longitude.toDoubleOrNull() ?: 0.0) != 0.0
 
@@ -196,7 +196,7 @@ fun RuleEditorScreen(
                                 onPickLocation(
                                     state.latitude.toDoubleOrNull() ?: 0.0,
                                     state.longitude.toDoubleOrNull() ?: 0.0,
-                                    10
+                                    state.radiusMeters.toIntOrNull() ?: 10
                                 )
                             },
                             icon = Icons.Rounded.Map
@@ -216,15 +216,28 @@ fun RuleEditorScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "10 m",
+                            text = "${state.radiusMeters} m",
                             style = MaterialTheme.typography.titleSmall,
                             color = P.ink,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                            FocusChip(
+                                text = "${option}m",
+                                selected = state.radiusMeters == option.toString(),
+                                onClick = { viewModel.updateRadius(option.toString()) }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Fixed to 10m for precise blocking. GPS accuracy can vary by device and environment.",
+                        text = "Choose radius as needed (10m minimum). Smaller radius is stricter; GPS accuracy can vary by signal/device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = P.muted
                     )

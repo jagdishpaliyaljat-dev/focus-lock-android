@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -38,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +90,7 @@ fun MapPickerScreen(
 
     var lat by remember { mutableDoubleStateOf(if (initialLat == 0.0) 20.5937 else initialLat) }
     var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
-    val radius = 10
+    var radius by remember { mutableIntStateOf(initialRadius.coerceIn(10, 500)) }
     var locating by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
@@ -236,18 +239,34 @@ fun MapPickerScreen(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                text = "10 m",
-                style = MaterialTheme.typography.titleMedium,
-                color = P.ink,
-                fontWeight = FontWeight.SemiBold
+                    text = "$radius m",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = P.ink,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                    com.focuslock.presentation.ui.components.FocusChip(
+                        text = "${option}m",
+                        selected = radius == option,
+                        onClick = {
+                            radius = option
+                            controller.update(lat, lng, option)
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "10m is strictest. Bigger radius is easier to trigger but less precise. GPS accuracy can vary by device/signal.",
+                color = P.muted,
+                style = MaterialTheme.typography.bodySmall
             )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Radius fixed to 10m for strict blocking. Real GPS accuracy can vary by device/signal, so stay well inside the area for best results.",
-            color = P.muted,
-            style = MaterialTheme.typography.bodySmall
-        )
         Spacer(Modifier.height(8.dp))
         Text(
             text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
@@ -257,7 +276,7 @@ fun MapPickerScreen(
         Spacer(Modifier.height(12.dp))
         FocusButton(
             text = "Use this location",
-            onClick = { onDone(lat, lng, 10) }
+            onClick = { onDone(lat, lng, radius) }
         )
             Spacer(Modifier.height(6.dp))
             Text(
