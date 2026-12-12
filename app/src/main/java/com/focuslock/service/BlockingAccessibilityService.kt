@@ -2,13 +2,11 @@ package com.focuslock.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
-import com.focuslock.presentation.ui.lockscreen.LockOverlayActivity
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.LocationStateRefresher
 import dagger.hilt.android.AndroidEntryPoint
@@ -112,12 +110,11 @@ class BlockingAccessibilityService : AccessibilityService() {
             }
         }
 
-        val intent = Intent(this, LockOverlayActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(LockOverlayActivity.EXTRA_REASON, "This app is blocked by \"$reason\".")
-            putExtra(LockOverlayActivity.EXTRA_BLOCKED_PACKAGE, packageName)
+        // Bounce the user out immediately instead of showing a lock screen.
+        val wentBack = performGlobalAction(GLOBAL_ACTION_BACK)
+        if (!wentBack) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
         }
-        startActivity(intent)
     }
 
     override fun onInterrupt() {
