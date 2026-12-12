@@ -17,10 +17,10 @@ class LocationStateRefresherTest {
     }
 
     @Test
-    fun accuracyAllowanceIsCappedAtFifteenMeters() {
-        // 30 m radius + capped 15 m accuracy = 45 m.
-        assertTrue(LocationStateRefresher.isInside(44f, 30, 40f))
-        assertFalse(LocationStateRefresher.isInside(46f, 30, 40f))
+    fun accuracyAllowanceIsCappedAtTenMeters() {
+        // 10 m radius + capped 10 m accuracy = 20 m.
+        assertTrue(LocationStateRefresher.isInside(19f, 10, 40f))
+        assertFalse(LocationStateRefresher.isInside(21f, 10, 40f))
     }
 
     @Test
@@ -30,8 +30,8 @@ class LocationStateRefresherTest {
 
     @Test
     fun deactivationNeedsClearMargin() {
-        // 30 m radius + 5 m accuracy + 25 m margin = 60 m.
-        assertFalse("A fix exactly at the margin is still not clearly outside", LocationStateRefresher.isClearlyOutside(60f, 30, 5f))
-        assertTrue(LocationStateRefresher.isClearlyOutside(61f, 30, 5f))
+        // 10 m radius + 5 m accuracy + 10 m margin = 25 m.
+        assertFalse("A fix exactly at the margin is still not clearly outside", LocationStateRefresher.isClearlyOutside(25f, 10, 5f))
+        assertTrue(LocationStateRefresher.isClearlyOutside(26f, 10, 5f))
     }
 }
