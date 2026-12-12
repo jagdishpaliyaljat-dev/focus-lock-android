@@ -85,6 +85,8 @@ class BlockingStateStore @Inject constructor(
 
     fun reasonFor(packageName: String): String? = activeRuleNames[packageName]
 
+    fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
+
     fun snapshotPackages(): Set<String> = blockedPackages
 
     companion object {

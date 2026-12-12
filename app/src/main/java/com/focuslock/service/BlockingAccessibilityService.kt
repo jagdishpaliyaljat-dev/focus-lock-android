@@ -87,14 +87,18 @@ class BlockingAccessibilityService : AccessibilityService() {
         // throttled because content-changed events can arrive many times per second.
         refreshStateIfStale()
 
-        if (!blockingStateStore.isBlocked(packageName)) return
+        val protectionActive = blockingStateStore.isProtectionActive()
+        val blockedByRule = blockingStateStore.isBlocked(packageName)
+        val blockedByProtection = protectionActive && isUninstallProtectionPackage(packageName)
+        if (!blockedByRule && !blockedByProtection) return
 
         val now = SystemClock.elapsedRealtime()
         if (packageName == lastBlockedPackage && now - lastBlockedAt < 1500) return
         lastBlockedPackage = packageName
         lastBlockedAt = now
 
-        val reason = blockingStateStore.reasonFor(packageName) ?: "Focus rule"
+        val reason = blockingStateStore.reasonFor(packageName)
+            ?: if (blockedByProtection) "Uninstall protection" else "Focus rule"
         Timber.i("Blocked app launch: $packageName ($reason)")
 
         scope.launch {
@@ -126,6 +130,19 @@ class BlockingAccessibilityService : AccessibilityService() {
         if (now - lastStateRefreshAt < 1_000L) return
         lastStateRefreshAt = now
         blockingStateStore.refresh()
+    }
+
+    private fun isUninstallProtectionPackage(packageName: String): Boolean {
+        return packageName == "com.android.settings" ||
+                packageName == "com.android.packageinstaller" ||
+                packageName == "com.google.android.packageinstaller" ||
+                packageName == "com.miui.packageinstaller" ||
+                packageName == "com.samsung.android.packageinstaller" ||
+                packageName == "com.miui.securitycenter" ||
+                packageName == "com.coloros.safecenter" ||
+                packageName == "com.oplus.securitypermission" ||
+                packageName == "com.vivo.permissionmanager" ||
+                packageName == "com.iqoo.secure"
     }
 
     private fun isIgnoredPackage(packageName: String): Boolean {
