@@ -1,21 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Window theme only; the UI itself is drawn by Compose Material 3. -->
-    <style name="Theme.FocusLock" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">@color/emerald_500</item>
-        <item name="android:colorPrimaryDark">@color/navy_950</item>
-        <item name="android:colorAccent">@color/emerald_400</item>
-        <item name="android:windowBackground">@color/navy_950</item>
-        <item name="android:statusBarColor">@color/navy_950</item>
-        <item name="android:navigationBarColor">@color/navy_950</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+    <style name="Theme.FocusLock" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/ink</item>
+        <item name="android:colorPrimaryDark">@color/bone</item>
+        <item name="android:colorAccent">@color/volt</item>
+        <item name="android:windowBackground">@color/bone</item>
+        <item name="android:statusBarColor">@color/bone</item>
+        <item name="android:navigationBarColor">@color/bone</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 
     <style name="Theme.FocusLock.LockScreen" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowFullscreen">true</item>
-        <item name="android:windowDrawsSystemBarBackgrounds">false</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:statusBarColor">@color/ink</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

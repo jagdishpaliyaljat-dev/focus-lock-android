@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,16 +16,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,13 +45,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.focuslock.presentation.ui.components.FocusPrimaryButton
-import com.focuslock.presentation.ui.theme.Emerald500
-import com.focuslock.presentation.ui.theme.Navy900
-import com.focuslock.presentation.ui.theme.Navy950
+import com.focuslock.presentation.ui.components.CircleIconButton
+import com.focuslock.presentation.ui.components.CompactButton
+import com.focuslock.presentation.ui.components.Eyebrow
+import com.focuslock.presentation.ui.components.FocusButton
+import com.focuslock.presentation.ui.theme.P.canvas
+import com.focuslock.presentation.ui.theme.P.ink
+import com.focuslock.presentation.ui.theme.P.line
+import com.focuslock.presentation.ui.theme.P.muted
+import com.focuslock.presentation.ui.theme.P.surface
+import com.focuslock.presentation.ui.theme.P.accent
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import org.osmdroid.config.Configuration
@@ -64,13 +75,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * API-key-free map picker using OpenStreetMap (osmdroid).
- *
- * - Tap anywhere to move the blocking pin.
- * - Slider changes the geofence radius; the circle updates live.
- * - "My location" uses Play Services fused location for a quick fix.
- */
 @SuppressLint("MissingPermission")
 @Composable
 fun MapPickerScreen(
@@ -83,7 +87,6 @@ fun MapPickerScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
-    // Sensible default (India) when no point has been picked yet, instead of the Atlantic.
     var lat by remember { mutableDoubleStateOf(if (initialLat == 0.0) 20.5937 else initialLat) }
     var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
     var radius by remember { mutableFloatStateOf(initialRadius.coerceIn(30, 2000).toFloat()) }
@@ -142,7 +145,6 @@ fun MapPickerScreen(
             .addOnFailureListener { locating = false }
     }
 
-    // Ask once on entry, then center on the user if this is a brand-new rule.
     LaunchedEffect(Unit) {
         if (!hasLocationPermission) {
             permissionLauncher.launch(
@@ -156,69 +158,100 @@ fun MapPickerScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(Navy950)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(P.canvas)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
-            Text(
-                "Pick Location",
-                style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
-                modifier = Modifier.weight(1f)
+            CircleIconButton(
+                icon = Icons.Rounded.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack
             )
-            if (locating) {
-                Text("Locating…", color = Emerald500, style = MaterialTheme.typography.bodySmall)
-            }
-            IconButton(onClick = { moveToCurrentLocation() }) {
-                Icon(Icons.Default.MyLocation, contentDescription = "Use current location", tint = Emerald500)
-            }
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { controller.mapView },
-                update = { controller.update(lat, lng, radius.toInt()) },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            TextButton(
-                onClick = { moveToCurrentLocation() },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .background(Navy900, RoundedCornerShape(12.dp))
-            ) {
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Eyebrow("Location")
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    if (hasLocationPermission) "My location" else "Enable location",
-                    color = Emerald500
+                    text = "Place the pin",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = P.ink
                 )
             }
-
-            Text(
-                "Tap the map to place the pin",
-                color = Color.White,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(12.dp)
-                    .background(Navy900.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            CompactButton(
+                text = if (locating) "Locating…" else "My location",
+                onClick = { moveToCurrentLocation() },
+                icon = Icons.Rounded.MyLocation
             )
         }
 
-        Column(modifier = Modifier.fillMaxWidth().background(Navy900).padding(20.dp)) {
-            Text("Radius: ${radius.toInt()}m", color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-                listOf(30, 40, 50, 100, 200, 500).forEach { preset ->
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(28.dp),
+                color = P.surface
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AndroidView(
+                        factory = { controller.mapView },
+                        update = { controller.update(lat, lng, radius.toInt()) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Text(
+                        text = "Tap the map to place the pin",
+                        color = P.ink,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(14.dp)
+                            .background(P.surface.copy(alpha = 0.94f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 16.dp, bottom = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Radius",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = P.muted,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${radius.toInt()} m",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = P.ink,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(30, 50, 100, 200, 500).forEach { preset ->
                     TextButton(onClick = { radius = preset.toFloat() }) {
                         Text(
                             "${preset}m",
-                            color = if (radius.toInt() == preset) Emerald500 else Color(0xFF94A3B8),
-                            style = MaterialTheme.typography.bodySmall
+                            color = if (radius.toInt() == preset) P.ink else P.muted,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (radius.toInt() == preset) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
                 }
@@ -227,33 +260,36 @@ fun MapPickerScreen(
                 value = radius,
                 onValueChange = { radius = it },
                 valueRange = 30f..2000f,
-                // 10m increments between 30m and 2000m.
                 steps = 196,
-                colors = SliderDefaults.colors(thumbColor = Emerald500, activeTrackColor = Emerald500)
+                colors = SliderDefaults.colors(
+                    thumbColor = P.ink,
+                    activeTrackColor = P.ink,
+                    inactiveTrackColor = P.line
+                )
             )
             Text(
-                "Lat: ${"%.5f".format(lat)}  Lng: ${"%.5f".format(lng)}",
-                color = Color(0xFF94A3B8),
+                text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
+                color = P.muted,
                 style = MaterialTheme.typography.bodySmall
             )
-            Spacer(Modifier.height(10.dp))
-            FocusPrimaryButton(
-                text = "Use This Location",
+            Spacer(Modifier.height(12.dp))
+            FocusButton(
+                text = "Use this location",
                 onClick = { onDone(lat, lng, radius.toInt()) }
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "© OpenStreetMap contributors",
-                color = Color(0xFF64748B),
+                text = "© OpenStreetMap contributors",
+                color = P.muted.copy(alpha = 0.7f),
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.clickable {
-                    uriHandler.openUri("https://www.openstreetmap.org/copyright")
-                }
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                    .padding(vertical = 6.dp)
             )
         }
     }
 }
-
 private class OsmMapController(
     context: Context,
     initialLat: Double,
@@ -278,8 +314,8 @@ private class OsmMapController(
         }
 
         radiusPolygon = Polygon(mapView).apply {
-            fillPaint.color = 0x3310B981
-            outlinePaint.color = 0xFF10B981.toInt()
+            fillPaint.color = 0x33CCF36B
+            outlinePaint.color = 0xFFCCF36B.toInt()
             outlinePaint.strokeWidth = 4f
             setPoints(circlePoints(center, radiusMeters))
         }

@@ -1,26 +1,24 @@
 package com.focuslock.presentation.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Rule
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Rule
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -29,6 +27,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.focuslock.presentation.ui.components.FocusBottomBar
+import com.focuslock.presentation.ui.components.FocusNavItem
 import com.focuslock.presentation.ui.home.HomeScreen
 import com.focuslock.presentation.ui.insights.InsightsScreen
 import com.focuslock.presentation.ui.rules.AppPickerScreen
@@ -36,23 +36,13 @@ import com.focuslock.presentation.ui.rules.MapPickerScreen
 import com.focuslock.presentation.ui.rules.RuleEditorScreen
 import com.focuslock.presentation.ui.rules.RulesScreen
 import com.focuslock.presentation.ui.settings.SettingsScreen
-import com.focuslock.presentation.ui.theme.Emerald500
-import com.focuslock.presentation.ui.theme.Navy800
-import com.focuslock.presentation.ui.theme.Navy900
-import com.focuslock.presentation.ui.theme.Navy950
-
-data class BottomTab(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
+import com.focuslock.presentation.ui.theme.P.canvas
 
 private val tabs = listOf(
-    BottomTab(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    BottomTab(Routes.RULES, "Rules", Icons.Filled.Rule, Icons.Outlined.Rule),
-    BottomTab(Routes.INSIGHTS, "Insights", Icons.Filled.BarChart, Icons.Outlined.BarChart),
-    BottomTab(Routes.SETTINGS, "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+    FocusNavItem(Routes.HOME, "Home", Icons.Outlined.Home, Icons.Rounded.Home),
+    FocusNavItem(Routes.RULES, "Rules", Icons.Outlined.Place, Icons.Rounded.Place),
+    FocusNavItem(Routes.INSIGHTS, "Insights", Icons.Outlined.Insights, Icons.Rounded.Insights),
+    FocusNavItem(Routes.SETTINGS, "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings)
 )
 
 @Composable
@@ -63,61 +53,50 @@ fun MainNavHost(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-
-    val showBottomBar = tabs.any { tab ->
+    val selectedRoute = tabs.firstOrNull { tab ->
         currentDestination?.hierarchy?.any { it.route == tab.route } == true
-    }
+    }?.route
+    val showBottomBar = selectedRoute != null
 
     Scaffold(
-        containerColor = Navy950,
+        containerColor = P.canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar(
-                    containerColor = Navy900,
-                    tonalElevation = 0.dp
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.label
-                                )
-                            },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Emerald500,
-                                selectedTextColor = Emerald500,
-                                indicatorColor = Navy800,
-                                unselectedIconColor = androidx.compose.ui.graphics.Color(0xFF94A3B8),
-                                unselectedTextColor = androidx.compose.ui.graphics.Color(0xFF94A3B8)
-                            )
-                        )
+                FocusBottomBar(
+                    items = tabs,
+                    selectedRoute = selectedRoute,
+                    onSelect = { tab ->
+                        navController.navigate(tab.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
-                }
+                )
             }
         }
     ) { innerPadding ->
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding),
+            enterTransition = {
+                fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 24 }
+            },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = {
+                fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 24 }
+            },
+            popExitTransition = { fadeOut(tween(160)) }
         ) {
             composable(Routes.HOME) {
                 HomeScreen(
                     onAddRule = { navController.navigate(Routes.ruleEditor()) },
-                    onOpenRules = { navController.navigate(Routes.RULES) }
+                    onOpenRules = { navController.navigate(Routes.RULES) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) }
                 )
             }
             composable(Routes.RULES) {
