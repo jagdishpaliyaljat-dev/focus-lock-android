@@ -124,7 +124,7 @@ fun RulesScreen(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        FocusCard(contentPadding = 26.dp) {
+                        FocusCard(contentPadding = 20.dp) {
                             EmptyState(
                                 icon = Icons.Rounded.Place,
                                 title = "A quiet place\nto begin.",

@@ -53,11 +53,11 @@ fun FocusBottomBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = P.hero,
             shadowElevation = 18.dp,
             tonalElevation = 0.dp
@@ -65,7 +65,7 @@ fun FocusBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(6.dp)
+                    .padding(5.dp)
                     .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -102,8 +102,8 @@ private fun BottomBarItem(
 
     Box(
         modifier = modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(50.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(containerColor)
             .selectable(
                 selected = selected,

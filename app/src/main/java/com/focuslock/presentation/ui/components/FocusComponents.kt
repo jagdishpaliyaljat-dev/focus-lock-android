@@ -297,8 +297,8 @@ fun FocusButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(start = 20.dp, end = 12.dp),
+                .heightIn(min = 52.dp)
+                .padding(start = 18.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) {
@@ -320,7 +320,7 @@ fun FocusButton(
             if (showArrow) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(
                             when (variant) {
@@ -366,7 +366,7 @@ fun CompactButton(
         border = if (dark) null else BorderStroke(1.dp, P.line)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
@@ -421,8 +421,8 @@ fun FocusCard(
     modifier: Modifier = Modifier,
     container: Color = P.surface,
     borderColor: Color = P.line,
-    cornerRadius: Dp = 28.dp,
-    contentPadding: Dp = 20.dp,
+    cornerRadius: Dp = 24.dp,
+    contentPadding: Dp = 18.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -443,8 +443,8 @@ fun FocusCard(
 @Composable
 fun InkCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 30.dp,
-    contentPadding: Dp = 24.dp,
+    cornerRadius: Dp = 26.dp,
+    contentPadding: Dp = 22.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(

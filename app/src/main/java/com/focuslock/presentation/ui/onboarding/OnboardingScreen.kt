@@ -225,7 +225,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
 
             Spacer(Modifier.height(22.dp))
 
-            FocusCard(cornerRadius = 28.dp, contentPadding = 22.dp) {
+            FocusCard(cornerRadius = 28.dp, contentPadding = 20.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier

@@ -268,7 +268,7 @@ private fun StreakHero(streakDays: Int) {
         streakDays % 30 == 0 -> 1f
         else -> (streakDays % 30) / 30f
     }
-    InkCard(cornerRadius = 32.dp, contentPadding = 24.dp) {
+    InkCard(cornerRadius = 32.dp, contentPadding = 20.dp) {
         Eyebrow("Current streak", color = P.canvas.copy(alpha = 0.55f))
         Spacer(Modifier.height(18.dp))
         Row(

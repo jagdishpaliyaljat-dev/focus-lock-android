@@ -89,7 +89,7 @@ fun InsightsScreen(viewModel: InsightsViewModel = hiltViewModel()) {
             )
             Spacer(Modifier.height(22.dp))
 
-            InkCard(cornerRadius = 32.dp, contentPadding = 24.dp) {
+            InkCard(cornerRadius = 32.dp, contentPadding = 20.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
