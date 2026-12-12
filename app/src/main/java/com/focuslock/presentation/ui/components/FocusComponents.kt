@@ -79,13 +79,14 @@ fun FocusBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val bg = P.canvas
     val accentGlow = P.accent.copy(alpha = 0.26f)
     val lineFaint = P.line.copy(alpha = 0.55f)
     val inkFaint = P.ink.copy(alpha = 0.045f)
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(P.canvas)
+            .background(bg)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(

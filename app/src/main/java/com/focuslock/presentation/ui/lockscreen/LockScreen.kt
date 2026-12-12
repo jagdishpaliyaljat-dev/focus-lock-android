@@ -53,13 +53,14 @@ fun LockScreen(
     onGoBack: () -> Unit = {},
     onEmergencyUnlock: () -> Unit = {}
 ) {
+    val bg = P.ink
     val accentGlow = P.accent.copy(alpha = 0.18f)
     val canvasFaint = P.canvas.copy(alpha = 0.08f)
     val canvasFainter = P.canvas.copy(alpha = 0.05f)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(P.ink)
+            .background(bg)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
