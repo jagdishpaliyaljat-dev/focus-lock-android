@@ -11,20 +11,20 @@ AX_SERVICE="$PKG/com.focuslock.service.BlockingAccessibilityService"
 
 log() { echo; echo "==> $*"; }
 
-log "Waiting for emulator"
+log "Waiting for emulator boot"
 adb wait-for-device
-for _ in $(seq 1 180); do
+for _ in $(seq 1 120); do
     if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
         break
     fi
-    sleep 2
+    sleep 3
 done
 if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then
     echo "Emulator did not finish booting"
     exit 1
 fi
 
-log "Disabling animations for stable UI automation"
+log "Disabling animations"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -33,14 +33,11 @@ log "Installing $APK"
 adb install -r "$APK"
 adb shell pm list packages | grep -q "^package:$PKG$"
 
-log "Granting runtime permissions"
-for permission in \
-    ACCESS_FINE_LOCATION \
-    ACCESS_COARSE_LOCATION \
-    ACCESS_BACKGROUND_LOCATION \
-    POST_NOTIFICATIONS; do
-    adb shell pm grant "$PKG" "android.permission.$permission" >/dev/null 2>&1 || true
-done
+log "Granting permissions"
+adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant "$PKG" android.permission.ACCESS_COARSE_LOCATION
+adb shell pm grant "$PKG" android.permission.ACCESS_BACKGROUND_LOCATION
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow || true
 adb shell appops set "$PKG" RUN_IN_BACKGROUND allow || true
 
@@ -49,11 +46,11 @@ adb shell am force-stop "$PKG"
 
 log "Launching MainActivity"
 adb shell am start -W -n "$ACTIVITY"
-sleep 4
+sleep 5
 
 PID="$(adb shell pidof "$PKG" | tr -d '\r')"
 if [ -z "$PID" ]; then
-    echo "FAIL: app process is not running after launch"
+    echo "FAIL: app process not running"
     adb logcat -d | tail -200
     exit 1
 fi
@@ -62,33 +59,33 @@ echo "App PID: $PID"
 log "Verifying onboarding renders"
 python3 scripts/uiauto.py exists "Welcome to Focus Lock" 30
 
-log "Completing onboarding"
-for _ in $(seq 1 7); do
-    python3 scripts/uiauto.py tap "Next" 20
+log "Completing onboarding (8 pages)"
+for _ in $(seq 1 8); do
+    python3 scripts/uiauto.py tap "Next" 25
     sleep 1
 done
-python3 scripts/uiauto.py tap "Get Started" 20
-sleep 5
+python3 scripts/uiauto.py tap "Get Started" 25
+sleep 8
 
 log "Verifying home screen renders"
 python3 scripts/uiauto.py exists "Current Streak" 30
 
-log "Verifying blocking foreground service is running"
+log "Verifying blocking foreground service"
 adb shell dumpsys activity services "$PKG" > services.txt
 if ! grep -q "BlockingForegroundService" services.txt; then
-    echo "FAIL: BlockingForegroundService is not running"
+    echo "FAIL: BlockingForegroundService not running"
     cat services.txt
     exit 1
 fi
 
-log "Enabling the accessibility service like a user would"
+log "Enabling accessibility service"
 adb shell settings put secure enabled_accessibility_services "$AX_SERVICE"
 adb shell settings put secure accessibility_enabled 1
-sleep 5
+sleep 6
 
 adb shell dumpsys accessibility > accessibility.txt
 if ! grep -q "com.focuslock.service.BlockingAccessibilityService" accessibility.txt; then
-    echo "FAIL: accessibility service did not register"
+    echo "FAIL: accessibility service not registered"
     tail -100 accessibility.txt
     exit 1
 fi
@@ -107,8 +104,8 @@ if grep -q "com.focuslock.debug" crash.txt; then
     exit 1
 fi
 
-log "Capturing screenshot and logs"
+log "Capturing evidence"
 adb exec-out screencap -p > emulator-home.png || true
 adb logcat -d > emulator-logcat.txt || true
 
-log "PASS: install, onboarding, home, foreground service and accessibility all verified"
+log "PASS: install, onboarding, home, foreground service, accessibility verified"
