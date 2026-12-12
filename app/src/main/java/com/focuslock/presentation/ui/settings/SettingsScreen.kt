@@ -1,6 +1,5 @@
 package com.focuslock.presentation.ui.settings
 
-import com.focuslock.presentation.ui.theme.P
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -32,7 +31,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +48,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,7 +61,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.presentation.ui.components.BrandMark
-import com.focuslock.presentation.ui.components.CircleIconButton
 import com.focuslock.presentation.ui.components.CompactButton
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
@@ -69,21 +71,11 @@ import com.focuslock.presentation.ui.components.FocusChip
 import com.focuslock.presentation.ui.components.FocusTextField
 import com.focuslock.presentation.ui.components.FocusToggle
 import com.focuslock.presentation.ui.components.Hairline
+import com.focuslock.presentation.ui.components.InkCard
 import com.focuslock.presentation.ui.components.Notice
 import com.focuslock.presentation.ui.components.NoticeTone
-import com.focuslock.presentation.ui.components.ScreenHeader
 import com.focuslock.presentation.ui.components.SectionHeading
-import com.focuslock.presentation.ui.theme.P.canvas
-import com.focuslock.presentation.ui.theme.P.danger
-import com.focuslock.presentation.ui.theme.P.dangerSoft
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.inkSoft
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.lineSoft
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.viewmodel.SettingsViewModel
 import com.focuslock.util.PermissionUtils
 
@@ -113,15 +105,21 @@ fun SettingsScreen(
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 28.dp),
+                .padding(top = 14.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             BrandMark()
-            Spacer(Modifier.height(18.dp))
-            ScreenHeader(
-                eyebrow = "Control",
-                title = "Settings.",
-                subtitle = "Keep protection honest. Changes follow your unlock window."
+            Spacer(Modifier.height(10.dp))
+            Eyebrow("Settings")
+            Text(
+                text = "Control, protection,\nand calm.",
+                style = MaterialTheme.typography.displaySmall,
+                color = P.ink
+            )
+            Text(
+                text = "Everything important is arranged here. Changes stay protected by your unlock window.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = P.muted
             )
 
             if (pinChallengePending != null) {
@@ -129,9 +127,7 @@ fun SettingsScreen(
                 FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(P.accentSoft, CircleShape),
+                            modifier = Modifier.size(42.dp).background(P.accentSoft, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, tint = P.ink, modifier = Modifier.size(18.dp))
@@ -166,20 +162,62 @@ fun SettingsScreen(
                 onRecheck = { viewModel.refreshProtectionState() }
             )
 
-            SectionHeading(title = "Schedule")
-            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                Text("Unlock window", style = MaterialTheme.typography.titleMedium, color = P.ink)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Settings can be changed only inside this daily window. Weakening rules is delayed by 24–48 hours.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
+            SectionHeading(title = "Premium protection", index = "01")
+            FeatureActionCard(
+                icon = Icons.Rounded.Shield,
+                title = "Website & DNS filtering",
+                description = "Local VPN blocks adult sites and selected domains across browsers, including incognito.",
+                accent = true,
+                primaryLabel = "Enable VPN",
+                secondaryLabel = "Disable",
+                onPrimary = {
+                    val prepare = android.net.VpnService.prepare(context)
+                    if (prepare != null) {
+                        vpnPrepareLauncher.launch(prepare)
+                    } else {
+                        context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
+                    }
+                },
+                onSecondary = {
+                    context.startService(
+                        Intent(context, com.focuslock.service.FilteringVpnService::class.java).apply {
+                            action = com.focuslock.service.FilteringVpnService.ACTION_STOP
+                        }
+                    )
+                }
+            )
+
+            FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
+                SettingToggleRow(
+                    icon = Icons.Rounded.VpnKey,
+                    title = "Adult content shield",
+                    description = "Always on by design. DNS filtering + SafeSearch-enforcing protection.",
+                    checked = true,
+                    enabled = false,
+                    onCheckedChange = { }
                 )
+                Hairline(modifier = Modifier.padding(horizontal = 18.dp))
+                SettingToggleRow(
+                    icon = Icons.Rounded.Notifications,
+                    title = "Notifications",
+                    description = "Rule activations, reminders, and important focus alerts.",
+                    checked = settings.notificationsEnabled,
+                    onCheckedChange = { viewModel.updateNotifications(it) }
+                )
+            }
+
+            SectionHeading(title = "Schedule", index = "02")
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FeatureIcon(Icons.Rounded.Schedule)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Unlock window", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                        Text("Settings changes are allowed only in this daily window.", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = P.accentSoft
-                ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = P.accentSoft) {
                     Text(
                         text = settings.getUnlockWindowDisplay(),
                         style = MaterialTheme.typography.headlineSmall,
@@ -201,115 +239,47 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Custom time picker will be added with enforcement UI.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted.copy(alpha = 0.8f)
-                )
+                Text("Weakening rules is delayed by 24–48 hours.", style = MaterialTheme.typography.bodySmall, color = P.muted)
             }
 
-            SectionHeading(title = "Protection")
-            FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
-                SettingToggleRow(
-                    title = "Adult content shield",
-                    description = "Always on by design. DNS filtering, domain/keyword blocking, and SafeSearch-enforcing upstream DNS.",
-                    checked = true,
-                    enabled = false,
-                    onCheckedChange = { }
-                )
-                Hairline(modifier = Modifier.padding(horizontal = 18.dp))
-                SettingToggleRow(
-                    title = "Notifications",
-                    description = "Rule activations, streak milestones, and weekly reports.",
-                    checked = settings.notificationsEnabled,
-                    onCheckedChange = { viewModel.updateNotifications(it) }
-                )
-            }
-
+            SectionHeading(title = "Security", index = "03")
             FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(P.ink, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = P.accent, modifier = Modifier.size(18.dp))
-                    }
+                    FeatureIcon(Icons.Rounded.Lock)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Website & DNS filtering", style = MaterialTheme.typography.titleMedium, color = P.ink)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "Local VPN for DNS-level blocking across browsers, including incognito.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = P.muted
-                        )
+                        Text("Emergency unlock", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                        Text("Max 2 per month. Reason + 10-minute wait. Always logged.", style = MaterialTheme.typography.bodySmall, color = P.muted)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactButton(
-                        text = "Enable VPN",
-                        onClick = {
-                            val prepare = android.net.VpnService.prepare(context)
-                            if (prepare != null) {
-                                vpnPrepareLauncher.launch(prepare)
-                            } else {
-                                context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
-                            }
-                        },
-                        dark = true
-                    )
-                    CompactButton(
-                        text = "Disable",
-                        onClick = {
-                            context.startService(
-                                Intent(context, com.focuslock.service.FilteringVpnService::class.java).apply {
-                                    action = com.focuslock.service.FilteringVpnService.ACTION_STOP
-                                }
-                            )
-                        }
-                    )
-                }
-            }
-
-            SectionHeading(title = "Security")
-            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                Text("Emergency unlock", style = MaterialTheme.typography.titleMedium, color = P.ink)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Max 2 per month. Requires a reason, a 10-minute wait, and is always logged.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
-                )
-                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Used this month", style = MaterialTheme.typography.bodyMedium, color = P.inkSoft, modifier = Modifier.weight(1f))
-                    Text(
-                        "${settings.emergencyUnlocksUsedThisMonth} / 2",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (settings.emergencyUnlocksUsedThisMonth >= 2) P.danger else P.ink,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Surface(shape = CircleShape, color = if (settings.emergencyUnlocksUsedThisMonth >= 2) P.dangerSoft else P.canvasAlt) {
+                        Text(
+                            "${settings.emergencyUnlocksUsedThisMonth} / 2",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (settings.emergencyUnlocksUsedThisMonth >= 2) P.danger else P.ink,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
-                CompactButton(text = "Preview emergency flow", onClick = onOpenEmergencyPreview)
+                Spacer(Modifier.height(12.dp))
+                FocusButton(text = "Preview emergency flow", onClick = onOpenEmergencyPreview, variant = FocusButtonVariant.Secondary)
             }
 
             FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                Text("Accountability partner PIN", style = MaterialTheme.typography.titleMedium, color = P.ink)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Optional hashed PIN. Can be changed only during the unlock window.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
-                )
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (settings.accountabilityPinHash == null) P.lineSoft else P.accentSoft
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FeatureIcon(Icons.Rounded.VpnKey)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Accountability partner PIN", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                        Text("Optional hashed PIN. Change is allowed only in unlock window.", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Surface(shape = RoundedCornerShape(12.dp), color = if (settings.accountabilityPinHash == null) P.canvasAlt else P.accentSoft) {
                     Text(
                         text = if (settings.accountabilityPinHash == null) "No PIN configured" else "PIN configured (hashed)",
                         style = MaterialTheme.typography.labelMedium,
@@ -332,42 +302,92 @@ fun SettingsScreen(
                 }
             }
 
-            SectionHeading(title = "Tools")
+            SectionHeading(title = "Tools & device", index = "04")
             FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
                 SettingsActionRow(
+                    icon = Icons.Rounded.Smartphone,
                     title = "Preview lock screen",
-                    description = "See the blocking screen as it appears.",
+                    description = "See the blocking screen design and quote layout.",
                     onClick = onOpenLockScreenPreview
                 )
             }
 
             FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                Text("OEM autostart", style = MaterialTheme.typography.titleMedium, color = P.ink)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "If blocking stops after reboot, enable Autostart, disable battery optimization, allow background activity, and lock the app in recents. Xiaomi: Security > Autostart + Battery saver > No restrictions. Oppo/Vivo: App manager > Allow auto-launch/background activity.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    FeatureIcon(Icons.Rounded.Schedule)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("OEM autostart & battery", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "If blocking stops after reboot, enable Autostart, disable battery optimization, allow background activity, and lock the app in recents. Xiaomi: Security > Autostart + Battery saver > No restrictions. Oppo/Vivo: App manager > Allow auto-launch/background activity.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                    }
+                }
             }
 
-            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                Eyebrow("About")
+            InkCard {
+                Eyebrow("About", color = P.heroMuted)
                 Spacer(Modifier.height(8.dp))
-                Text("Focus Lock", style = MaterialTheme.typography.headlineSmall, color = P.ink)
+                Text("Focus Lock", style = MaterialTheme.typography.headlineSmall, color = P.onHero)
                 Spacer(Modifier.height(4.dp))
-                Text("Version 1.0.3", style = MaterialTheme.typography.bodyMedium, color = P.inkSoft)
-                Spacer(Modifier.height(4.dp))
-                Text("Offline-first. No tracking. No accounts.", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                Text("Version 1.0.8 • Premium focus protection", style = MaterialTheme.typography.bodyMedium, color = P.heroMuted)
+                Spacer(Modifier.height(8.dp))
+                Text("Offline-first. No tracking. No accounts.", style = MaterialTheme.typography.bodySmall, color = P.heroMuted)
             }
-
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
+private fun FeatureActionCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    accent: Boolean = false,
+    primaryLabel: String,
+    secondaryLabel: String,
+    onPrimary: () -> Unit,
+    onSecondary: () -> Unit
+) {
+    FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(if (accent) P.ink else P.canvasAlt),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = if (accent) P.accent else P.ink, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = P.ink)
+                Spacer(Modifier.height(4.dp))
+                Text(description, style = MaterialTheme.typography.bodySmall, color = P.muted)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactButton(text = primaryLabel, onClick = onPrimary, dark = true)
+            CompactButton(text = secondaryLabel, onClick = onSecondary)
+        }
+    }
+}
+
+@Composable
+private fun FeatureIcon(icon: ImageVector) {
+    Box(
+        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(P.canvasAlt),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = P.ink, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
 private fun SettingToggleRow(
+    icon: ImageVector,
     title: String,
     description: String,
     checked: Boolean,
@@ -375,11 +395,16 @@ private fun SettingToggleRow(
     enabled: Boolean = true
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(P.canvasAlt),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = P.ink, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = P.ink)
             Spacer(Modifier.height(3.dp))
@@ -396,6 +421,7 @@ private fun SettingToggleRow(
 
 @Composable
 private fun SettingsActionRow(
+    icon: ImageVector,
     title: String,
     description: String,
     onClick: () -> Unit
@@ -407,6 +433,13 @@ private fun SettingsActionRow(
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(P.canvasAlt),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = P.ink, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = P.ink)
             Spacer(Modifier.height(3.dp))
@@ -448,91 +481,68 @@ private fun ProtectionStatusCard(activeRules: Int, onRecheck: () -> Unit) {
         status.location
     ).count { !it }
 
-    FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
+    InkCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(if (issues == 0) P.ink else P.dangerSoft, RoundedCornerShape(14.dp)),
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(if (issues == 0) P.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
-                    tint = if (issues == 0) P.accent else P.danger,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (issues == 0) P.accent else Color(0xFFFFB4AB),
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Protection check", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                Eyebrow("Protection status", color = P.heroMuted)
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    if (issues == 0) "Everything needed for blocking is ready." else "$issues item${if (issues == 1) "" else "s"} need attention.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
+                    if (issues == 0) "All systems ready" else "$issues item${if (issues == 1) "" else "s"} need attention",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = P.onHero
                 )
             }
-            CircleIconButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "Recheck",
-                onClick = {
-                    status = readProtectionStatus(context)
-                    onRecheck()
-                },
-                modifier = Modifier.size(40.dp)
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Hairline()
-        Spacer(Modifier.height(6.dp))
-
-        ProtectionRow("Accessibility service", status.accessibility) {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        ProtectionRow("Display over apps", status.overlay) {
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                )
-            )
-        }
-        ProtectionRow("Usage access", status.usageAccess) {
-            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        }
-        ProtectionRow("Location permission", status.location) {
-            locationLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-        }
-        ProtectionRow("Battery unrestricted", status.batteryUnrestricted) {
-            try {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Exception) {
-                context.startActivity(Intent(Settings.ACTION_SETTINGS))
+            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.08f), modifier = Modifier.clickable {
+                status = readProtectionStatus(context)
+                onRecheck()
+            }) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Recheck", tint = P.onHero, modifier = Modifier.padding(10.dp).size(18.dp))
             }
         }
-        ProtectionRow("VPN / DNS filtering", status.vpnPrepared) {
-            val prepare = android.net.VpnService.prepare(context)
-            if (prepare != null) {
-                context.startActivity(prepare)
-            } else {
-                context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Hairline()
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
-            text = "Active rules: $activeRules  ·  Blocking engine: ${if (status.accessibility) "ready" else "waiting for Accessibility"}",
+            text = "Active rules: $activeRules  ·  Engine: ${if (status.accessibility) "ready" else "waiting for Accessibility"}",
             style = MaterialTheme.typography.bodySmall,
-            color = P.muted
+            color = P.heroMuted
         )
+        Spacer(Modifier.height(14.dp))
+        Surface(shape = RoundedCornerShape(18.dp), color = Color.White.copy(alpha = 0.06f)) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                ProtectionRow("Accessibility service", status.accessibility) {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                ProtectionRow("Display over apps", status.overlay) {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                }
+                ProtectionRow("Usage access", status.usageAccess) {
+                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                }
+                ProtectionRow("Location permission", status.location) {
+                    locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+                ProtectionRow("Battery unrestricted", status.batteryUnrestricted) {
+                    try { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                    catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                }
+                ProtectionRow("VPN / DNS filtering", status.vpnPrepared) {
+                    val prepare = android.net.VpnService.prepare(context)
+                    if (prepare != null) context.startActivity(prepare)
+                    else context.startService(Intent(context, com.focuslock.service.FilteringVpnService::class.java))
+                }
+            }
+        }
     }
 }
 
@@ -543,32 +553,24 @@ private fun ProtectionRow(
     onFix: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(if (ok) P.ink else P.danger, CircleShape)
+            modifier = Modifier.size(8.dp).background(if (ok) P.accent else Color(0xFFFFB4AB), CircleShape)
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = P.ink,
+            color = P.onHero,
             modifier = Modifier.weight(1f)
         )
         if (ok) {
-            Text(
-                text = "Ready",
-                style = MaterialTheme.typography.labelMedium,
-                color = P.muted
-            )
+            Text("Ready", style = MaterialTheme.typography.labelMedium, color = P.heroMuted)
         } else {
             TextButton(onClick = onFix) {
-                Text("Fix", color = P.danger, fontWeight = FontWeight.SemiBold)
+                Text("Fix", color = Color(0xFFFFB4AB), fontWeight = FontWeight.SemiBold)
             }
         }
     }
