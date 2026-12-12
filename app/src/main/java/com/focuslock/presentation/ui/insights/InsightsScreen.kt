@@ -1,5 +1,7 @@
 package com.focuslock.presentation.ui.insights
 
+import android.graphics.drawable.Drawable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,15 +39,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.focuslock.domain.model.BlockType
 import com.focuslock.presentation.ui.components.Eyebrow
@@ -122,7 +128,7 @@ fun InsightsScreen(
                 title = "Top apps",
                 icon = Icons.Rounded.AppBlocking,
                 items = uiState.topApps,
-                emptyText = "No blocked apps in this period yet."
+                emptyText = "No blocked apps in this period yet. When a rule blocks an app, it will show up here."
             )
             if (uiState.topDomains.isNotEmpty()) {
                 TopTargetsCard(
@@ -209,7 +215,7 @@ private fun HeroSummaryCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HeroMiniStat("Streak", "${uiState.streakDays}d", Modifier.weight(1f))
             HeroMiniStat("Best streak", "${uiState.bestStreakDays}d", Modifier.weight(1f))
-            HeroMiniStat("Time saved", "${uiState.timeSavedMinutes}m", Modifier.weight(1f))
+            HeroMiniStat("Saved (est.)", "${uiState.timeSavedMinutes}m", Modifier.weight(1f))
         }
     }
 }
@@ -262,8 +268,8 @@ private fun KpiGrid(uiState: InsightsUiState) {
             KpiCard("This week", "${uiState.blockedThisWeek}", "blocks", Icons.Rounded.CalendarMonth, Modifier.weight(1f))
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCard("This month", "${uiState.blockedThisMonth}", "blocks", Icons.Rounded.TrendingDown, Modifier.weight(1f))
-            KpiCard("Total saved", "${uiState.timeSavedMinutes}", "minutes", Icons.Rounded.AccessTime, Modifier.weight(1f), accent = true)
+            KpiCard("This month", "${uiState.blockedThisMonth}", "blocks", Icons.Rounded.CalendarMonth, Modifier.weight(1f))
+            KpiCard("Saved (est.)", "${uiState.timeSavedMinutes}", "minutes this range", Icons.Rounded.AccessTime, Modifier.weight(1f), accent = true)
         }
     }
 }
@@ -325,7 +331,7 @@ private fun TrendCard(uiState: InsightsUiState) {
         Spacer(Modifier.height(18.dp))
 
         if (counts.isEmpty() || counts.all { it.second == 0 }) {
-            EmptyState("No block data for this period. Your focus shield is ready.")
+            EmptyState("No blocks in this period. Once Focus Lock blocks a distraction, your trend will appear here.")
         } else {
             Row(
                 modifier = Modifier
@@ -398,7 +404,7 @@ private fun TopTargetsCard(
         } else {
             val max = max(items.maxOfOrNull { it.count } ?: 1, 1)
             items.forEachIndexed { index, item ->
-                TargetRow(rank = index + 1, label = item.label, count = item.count, max = max)
+                TargetRow(rank = index + 1, label = item.label, count = item.count, max = max, packageName = item.packageName)
                 if (index != items.lastIndex) Spacer(Modifier.height(12.dp))
             }
         }
@@ -406,7 +412,15 @@ private fun TopTargetsCard(
 }
 
 @Composable
-private fun TargetRow(rank: Int, label: String, count: Int, max: Int) {
+private fun TargetRow(rank: Int, label: String, count: Int, max: Int, packageName: String? = null) {
+    val context = LocalContext.current
+    val iconBitmap = remember(packageName) {
+        if (packageName.isNullOrBlank()) return@remember null
+        runCatching {
+            val drawable: Drawable = context.packageManager.getApplicationIcon(packageName)
+            drawable.toBitmap(96, 96).asImageBitmap()
+        }.getOrNull()
+    }
     Column {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -415,6 +429,22 @@ private fun TargetRow(rank: Int, label: String, count: Int, max: Int) {
                 color = P.mutedLight,
                 modifier = Modifier.width(20.dp)
             )
+            if (iconBitmap != null) {
+                Image(
+                    bitmap = iconBitmap,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                )
+                Spacer(Modifier.width(10.dp))
+            } else if (packageName != null) {
+                Box(
+                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(P.canvasAlt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label.take(1).uppercase(), style = MaterialTheme.typography.labelSmall, color = P.inkSoft)
+                }
+                Spacer(Modifier.width(10.dp))
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.bodyMedium,

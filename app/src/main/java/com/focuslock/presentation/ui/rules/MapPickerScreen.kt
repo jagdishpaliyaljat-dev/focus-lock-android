@@ -87,7 +87,7 @@ fun MapPickerScreen(
 
     var lat by remember { mutableDoubleStateOf(if (initialLat == 0.0) 20.5937 else initialLat) }
     var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
-    var radius by remember { mutableFloatStateOf(initialRadius.coerceIn(30, 2000).toFloat()) }
+    val radius = 10
     var locating by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
@@ -105,7 +105,7 @@ fun MapPickerScreen(
     }
 
     val controller = remember {
-        OsmMapController(context, lat, lng, radius.toInt()) { newLat, newLng ->
+        OsmMapController(context, lat, lng, radius) { newLat, newLng ->
             lat = newLat
             lng = newLng
         }
@@ -205,7 +205,7 @@ fun MapPickerScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     AndroidView(
                         factory = { controller.mapView },
-                        update = { controller.update(lat, lng, radius.toInt()) },
+                        update = { controller.update(lat, lng, radius) },
                         modifier = Modifier.fillMaxSize()
                     )
                     Text(
@@ -244,7 +244,7 @@ fun MapPickerScreen(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Radius fixed to 10m for precise blocking. GPS accuracy can vary by device and environment.",
+            text = "Radius fixed to 10m for strict blocking. Real GPS accuracy can vary by device/signal, so stay well inside the area for best results.",
             color = P.muted,
             style = MaterialTheme.typography.bodySmall
         )

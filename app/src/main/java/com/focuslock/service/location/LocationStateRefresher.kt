@@ -143,14 +143,18 @@ class LocationStateRefresher @Inject constructor(
 
     companion object {
         /**
-         * Treats a fix as inside when its distance is within the radius plus a capped
-         * GPS-accuracy allowance (max 15 m), so a 30 m zone does not balloon.
+         * Strict 10m-zone entry: inside when distance is within radius plus a capped
+         * GPS accuracy allowance (max 10m). Capping prevents a noisy fix from inflating a
+         * small zone too much.
          */
         internal fun isInside(distanceMeters: Float, radiusMeters: Int, accuracyMeters: Float): Boolean =
             distanceMeters <= radiusMeters + accuracyMeters.coerceIn(0f, 10f)
 
-        /** Requires a clear margin before a rule is deactivated, to avoid GPS jitter. */
+        /**
+         * Exit requires a clear hysteresis margin beyond the (capped-accuracy) entry edge.
+         * This avoids GPS jitter flapping while keeping 10m zones tight.
+         */
         internal fun isClearlyOutside(distanceMeters: Float, radiusMeters: Int, accuracyMeters: Float): Boolean =
-            distanceMeters > radiusMeters + accuracyMeters + 10f
+            distanceMeters > radiusMeters + accuracyMeters.coerceIn(0f, 10f) + 8f
     }
 }

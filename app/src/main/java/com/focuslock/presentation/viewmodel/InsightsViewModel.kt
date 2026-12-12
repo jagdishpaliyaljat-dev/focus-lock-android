@@ -21,7 +21,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
 
-data class TargetStat(val label: String, val count: Int)
+data class TargetStat(val label: String, val count: Int, val packageName: String? = null)
 data class TypeStat(val type: BlockType, val label: String, val count: Int)
 data class HourStat(val hour: Int, val label: String, val count: Int)
 data class RecentBlockUi(
@@ -151,8 +151,8 @@ class InsightsViewModel @Inject constructor(
             peakHourLabel = peakHour?.let { formatHour(it.hour) } ?: "—",
             mostBlockedLabel = topApp,
             dailyCounts = chartData,
-            topApps = range.apps.map { TargetStat(prettyPackage(it.label), it.count) },
-            topDomains = range.domains.map { TargetStat(it.label, it.count) },
+            topApps = range.apps.map { TargetStat(prettyPackage(it.label), it.count, it.label) },
+            topDomains = range.domains.map { TargetStat(it.label, it.count, null) },
             typeBreakdown = range.types.map { TypeStat(it.type, typeLabel(it.type), it.count) },
             hourlyCounts = range.hourly.map { HourStat(it.hour, formatHourShort(it.hour), it.count) },
             recentBlocks = recent.map { log ->
