@@ -6,13 +6,11 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.focuslock.data.repository.BlockLogRepository
-import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
 import com.focuslock.presentation.ui.lockscreen.LockOverlayActivity
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.LocationStateRefresher
-import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +24,6 @@ class BlockingAccessibilityService : AccessibilityService() {
 
     @Inject lateinit var blockingStateStore: BlockingStateStore
     @Inject lateinit var blockLogRepository: BlockLogRepository
-    @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var locationStateRefresher: LocationStateRefresher
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -64,30 +61,25 @@ class BlockingAccessibilityService : AccessibilityService() {
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == this.packageName) return
-        // Phase 5: block the Settings app only while a focus rule is actually active.
-        // Outside a session the user must be able to grant/repair permissions.
-        // Only window transitions are checked to avoid disk work on content-change floods.
+        // Anti-tamper audit: record Settings visits during an active rule, but never
+        // cover Settings with the lock overlay. The user may be repairing the very
+        // accessibility/location permissions that blocking needs.
         val isWindowTransition = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         if (isWindowTransition && isSettingsPackage(packageName) &&
             blockingStateStore.activeRuleCount.value > 0
         ) {
-            val shouldBlockSettings = runCatching {
-                val settings = kotlinx.coroutines.runBlocking { settingsRepository.getSettingsSync() }
-                !PolicyGuard.canModifySettings(settings)
-            }.getOrDefault(false)
-            if (shouldBlockSettings) {
-                scope.launch {
-                    runCatching {
-                        blockLogRepository.logBlock(BlockLog(ruleId = null, type = BlockType.SETTINGS_ACCESS, targetPackage = packageName, targetDomain = null))
-                    }
+            scope.launch {
+                runCatching {
+                    blockLogRepository.logBlock(
+                        BlockLog(
+                            ruleId = null,
+                            type = BlockType.SETTINGS_ACCESS,
+                            targetPackage = packageName,
+                            targetDomain = null
+                        )
+                    )
                 }
-                val intent = Intent(this, LockOverlayActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(LockOverlayActivity.EXTRA_REASON, "Settings access is blocked outside the unlock window.")
-                }
-                startActivity(intent)
-                return
             }
         }
 
