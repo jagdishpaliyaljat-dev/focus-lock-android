@@ -31,9 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.focuslock.presentation.ui.theme.P.canvas
 import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.accent
 
 data class FocusNavItem(
     val route: String,
@@ -52,7 +50,6 @@ fun FocusBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 8.dp)
     ) {
         Surface(

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
@@ -37,7 +38,6 @@ import com.focuslock.presentation.ui.rules.MapPickerScreen
 import com.focuslock.presentation.ui.rules.RuleEditorScreen
 import com.focuslock.presentation.ui.rules.RulesScreen
 import com.focuslock.presentation.ui.settings.SettingsScreen
-import com.focuslock.presentation.ui.theme.P.canvas
 
 private val tabs = listOf(
     FocusNavItem(Routes.HOME, "Home", Icons.Outlined.Home, Icons.Rounded.Home),
@@ -59,24 +59,30 @@ fun MainNavHost(
     }?.route
     val showBottomBar = selectedRoute != null
 
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     Scaffold(
         containerColor = P.canvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
-                FocusBottomBar(
-                    items = tabs,
-                    selectedRoute = selectedRoute,
-                    onSelect = { tab ->
-                        navController.navigate(tab.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                )
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.navigationBarsPadding()
+                ) {
+                    FocusBottomBar(
+                        items = tabs,
+                        selectedRoute = selectedRoute,
+                        onSelect = { tab -> navigateToTab(tab.route) }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -96,8 +102,8 @@ fun MainNavHost(
             composable(Routes.HOME) {
                 HomeScreen(
                     onAddRule = { navController.navigate(Routes.ruleEditor()) },
-                    onOpenRules = { navController.navigate(Routes.RULES) },
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                    onOpenRules = { navigateToTab(Routes.RULES) },
+                    onOpenSettings = { navigateToTab(Routes.SETTINGS) }
                 )
             }
             composable(Routes.RULES) {
