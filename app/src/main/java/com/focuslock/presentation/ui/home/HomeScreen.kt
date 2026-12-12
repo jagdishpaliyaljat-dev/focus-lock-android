@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.home
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -267,7 +268,7 @@ private fun StreakHero(streakDays: Int) {
         streakDays % 30 == 0 -> 1f
         else -> (streakDays % 30) / 30f
     }
-    InkCard(cornerRadius = 32, contentPadding = 24) {
+    InkCard(cornerRadius = 32.dp, contentPadding = 24.dp) {
         Eyebrow("Current streak", color = P.canvas.copy(alpha = 0.55f))
         Spacer(Modifier.height(18.dp))
         Row(
@@ -366,7 +367,7 @@ private fun QuickMetricCard(
 ) {
     FocusCard(
         modifier = modifier.height(139.dp),
-        cornerRadius = 24,
+        cornerRadius = 24.dp,
         contentPadding = 16
     ) {
         Icon(
@@ -463,7 +464,7 @@ private fun ProtectionStrip(
 
 @Composable
 private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
-    FocusCard(cornerRadius = 26, contentPadding = 0) {
+    FocusCard(cornerRadius = 26.dp, contentPadding = 0.dp) {
         rules.forEachIndexed { index, rule ->
             Row(
                 modifier = Modifier

@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.rules
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -243,7 +244,7 @@ private fun RuleCard(
     FocusCard(
         container = if (rule.isEnabled) P.surface else P.canvasAlt,
         borderColor = if (rule.isEnabled) P.line else P.lineSoft,
-        cornerRadius = 26,
+        cornerRadius = 26.dp,
         contentPadding = 18
     ) {
         Row(

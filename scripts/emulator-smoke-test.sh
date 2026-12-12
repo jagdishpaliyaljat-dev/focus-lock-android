@@ -57,18 +57,18 @@ fi
 echo "App PID: $PID"
 
 log "Verifying onboarding renders"
-python3 scripts/uiauto.py exists "Welcome to Focus Lock" 30
+python3 scripts/uiauto.py exists "A few permissions help Focus Lock work reliably. Everything stays on your device." 30
 
 log "Completing onboarding (8 pages)"
-for _ in $(seq 1 8); do
-    python3 scripts/uiauto.py tap "Next" 25
+for _ in $(seq 1 7); do
+    python3 scripts/uiauto.py tap "Continue" 25
     sleep 1
 done
-python3 scripts/uiauto.py tap "Get Started" 25
+python3 scripts/uiauto.py tap "Get started" 25
 sleep 8
 
 log "Verifying home screen renders"
-python3 scripts/uiauto.py exists "Current Streak" 30
+python3 scripts/uiauto.py exists "Create a focus place" 30
 
 log "Verifying blocking foreground service"
 adb shell dumpsys activity services "$PKG" > services.txt

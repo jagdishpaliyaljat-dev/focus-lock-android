@@ -94,4 +94,7 @@ object P {
     val warn: Color @Composable get() = LocalFocusColors.current.warn
     val warnSoft: Color @Composable get() = LocalFocusColors.current.warnSoft
     val isDark: Boolean @Composable get() = LocalFocusColors.current.isDark
+    val hero: Color @Composable get() = LocalFocusColors.current.hero
+    val onHero: Color @Composable get() = LocalFocusColors.current.onHero
+    val heroMuted: Color @Composable get() = LocalFocusColors.current.heroMuted
 }

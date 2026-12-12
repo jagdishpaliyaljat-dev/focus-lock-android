@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.rules
 
+import com.focuslock.presentation.ui.theme.P
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -151,7 +152,7 @@ fun RuleEditorScreen(
             ) {
                 SectionHeading(title = "The place", index = "01")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26, contentPadding = 18) {
+                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
                     FocusTextField(
                         value = state.name,
                         onValueChange = viewModel::updateName,
@@ -247,7 +248,7 @@ fun RuleEditorScreen(
                 Spacer(Modifier.height(26.dp))
                 SectionHeading(title = "What to block", index = "02")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26, contentPadding = 18) {
+                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -330,7 +331,7 @@ fun RuleEditorScreen(
                 Spacer(Modifier.height(26.dp))
                 SectionHeading(title = "When it applies", index = "03")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26, contentPadding = 18) {
+                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -469,7 +470,7 @@ fun RuleEditorScreen(
                 ) {
                     Column {
                         Spacer(Modifier.height(12.dp))
-                        FocusCard(cornerRadius = 24, contentPadding = 18) {
+                        FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     FocusTextField(

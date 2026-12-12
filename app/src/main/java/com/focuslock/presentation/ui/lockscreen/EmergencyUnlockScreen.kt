@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.lockscreen
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

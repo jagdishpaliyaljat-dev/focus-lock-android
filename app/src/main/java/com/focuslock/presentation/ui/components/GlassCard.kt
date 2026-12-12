@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.components
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope

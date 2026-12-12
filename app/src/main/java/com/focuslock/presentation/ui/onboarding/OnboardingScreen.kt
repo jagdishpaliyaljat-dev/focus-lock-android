@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.onboarding
 
+import com.focuslock.presentation.ui.theme.P
 import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.focuslock.presentation.ui.components.BrandMark
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
@@ -223,7 +225,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
 
             Spacer(Modifier.height(22.dp))
 
-            FocusCard(cornerRadius = 28, contentPadding = 22) {
+            FocusCard(cornerRadius = 28.dp, contentPadding = 22.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier

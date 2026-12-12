@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.settings
 
+import com.focuslock.presentation.ui.theme.P
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -125,7 +126,7 @@ fun SettingsScreen(
 
             if (pinChallengePending != null) {
                 var challengePin by remember { mutableStateOf("") }
-                FocusCard(cornerRadius = 24, contentPadding = 18) {
+                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -166,7 +167,7 @@ fun SettingsScreen(
             )
 
             SectionHeading(title = "Schedule")
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Text("Unlock window", style = MaterialTheme.typography.titleMedium, color = P.ink)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -190,12 +191,12 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FocusChip(
                         text = "8:00–8:30 PM",
-                        selected = settings.unlockWindowStartMinute == 20 * 60 && settings.unlockWindowEndMinute == 20 * 60 + 30,
+                        selected = settings.unlockWindowStartMinuteOfDay == 20 * 60 && settings.unlockWindowEndMinuteOfDay == 20 * 60 + 30,
                         onClick = { viewModel.updateUnlockWindow(20 * 60, 20 * 60 + 30) }
                     )
                     FocusChip(
                         text = "9:00–9:30 PM",
-                        selected = settings.unlockWindowStartMinute == 21 * 60 && settings.unlockWindowEndMinute == 21 * 60 + 30,
+                        selected = settings.unlockWindowStartMinuteOfDay == 21 * 60 && settings.unlockWindowEndMinuteOfDay == 21 * 60 + 30,
                         onClick = { viewModel.updateUnlockWindow(21 * 60, 21 * 60 + 30) }
                     )
                 }
@@ -208,7 +209,7 @@ fun SettingsScreen(
             }
 
             SectionHeading(title = "Protection")
-            FocusCard(cornerRadius = 24, contentPadding = 0) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
                 SettingToggleRow(
                     title = "Adult content shield",
                     description = "Always on by design. DNS filtering, domain/keyword blocking, and SafeSearch-enforcing upstream DNS.",
@@ -225,7 +226,7 @@ fun SettingsScreen(
                 )
             }
 
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
@@ -274,7 +275,7 @@ fun SettingsScreen(
             }
 
             SectionHeading(title = "Security")
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Text("Emergency unlock", style = MaterialTheme.typography.titleMedium, color = P.ink)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -296,7 +297,7 @@ fun SettingsScreen(
                 CompactButton(text = "Preview emergency flow", onClick = onOpenEmergencyPreview)
             }
 
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Text("Accountability partner PIN", style = MaterialTheme.typography.titleMedium, color = P.ink)
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -332,7 +333,7 @@ fun SettingsScreen(
             }
 
             SectionHeading(title = "Tools")
-            FocusCard(cornerRadius = 24, contentPadding = 0) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
                 SettingsActionRow(
                     title = "Preview lock screen",
                     description = "See the blocking screen as it appears.",
@@ -340,7 +341,7 @@ fun SettingsScreen(
                 )
             }
 
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Text("OEM autostart", style = MaterialTheme.typography.titleMedium, color = P.ink)
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -350,7 +351,7 @@ fun SettingsScreen(
                 )
             }
 
-            FocusCard(cornerRadius = 24, contentPadding = 18) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Eyebrow("About")
                 Spacer(Modifier.height(8.dp))
                 Text("Focus Lock", style = MaterialTheme.typography.headlineSmall, color = P.ink)
@@ -447,7 +448,7 @@ private fun ProtectionStatusCard(activeRules: Int, onRecheck: () -> Unit) {
         status.location
     ).count { !it }
 
-    FocusCard(cornerRadius = 26, contentPadding = 18) {
+    FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier

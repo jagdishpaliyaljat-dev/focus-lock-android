@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.navigation
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut

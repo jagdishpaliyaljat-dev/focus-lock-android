@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.components
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background

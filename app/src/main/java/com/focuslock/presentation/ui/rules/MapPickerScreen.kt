@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.rules
 
+import com.focuslock.presentation.ui.theme.P
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context

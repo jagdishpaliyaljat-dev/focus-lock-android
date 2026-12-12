@@ -1,5 +1,6 @@
 package com.focuslock.presentation.ui.insights
 
+import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,7 +89,7 @@ fun InsightsScreen(viewModel: InsightsViewModel = hiltViewModel()) {
             )
             Spacer(Modifier.height(22.dp))
 
-            InkCard(cornerRadius = 32, contentPadding = 24) {
+            InkCard(cornerRadius = 32.dp, contentPadding = 24.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
@@ -186,7 +187,7 @@ fun InsightsScreen(viewModel: InsightsViewModel = hiltViewModel()) {
             }
 
             Spacer(Modifier.height(12.dp))
-            FocusCard(cornerRadius = 24, contentPadding = 0) {
+            FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -219,7 +220,7 @@ fun InsightsScreen(viewModel: InsightsViewModel = hiltViewModel()) {
             Spacer(Modifier.height(28.dp))
             SectionHeading(title = "Focus timer")
             Spacer(Modifier.height(10.dp))
-            FocusCard(cornerRadius = 28, contentPadding = 18) {
+            FocusCard(cornerRadius = 28.dp, contentPadding = 18.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
