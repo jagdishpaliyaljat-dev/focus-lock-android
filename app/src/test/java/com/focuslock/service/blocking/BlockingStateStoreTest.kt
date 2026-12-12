@@ -21,8 +21,8 @@ class BlockingStateStoreTest {
             emergencyActive = false
         )
 
-        assertTrue("instagram" in result.blockedPackages)
-        assertTrue("tiktok" in result.blockedPackages)
+        assertTrue("com.instagram.android" in result.blockedPackages)
+        assertTrue("com.zhiliaoapp.musically" in result.blockedPackages)
         assertEquals("Office", result.reasons["com.instagram.android"])
         assertEquals(setOf(rule.id), result.activeRuleIds)
     }
