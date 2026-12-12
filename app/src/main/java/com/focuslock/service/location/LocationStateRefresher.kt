@@ -147,10 +147,10 @@ class LocationStateRefresher @Inject constructor(
          * GPS-accuracy allowance (max 15 m), so a 30 m zone does not balloon.
          */
         internal fun isInside(distanceMeters: Float, radiusMeters: Int, accuracyMeters: Float): Boolean =
-            distanceMeters <= radiusMeters + accuracyMeters.coerceIn(0f, 15f)
+            distanceMeters <= radiusMeters + accuracyMeters.coerceIn(0f, 10f)
 
         /** Requires a clear margin before a rule is deactivated, to avoid GPS jitter. */
         internal fun isClearlyOutside(distanceMeters: Float, radiusMeters: Int, accuracyMeters: Float): Boolean =
-            distanceMeters > radiusMeters + accuracyMeters + 25f
+            distanceMeters > radiusMeters + accuracyMeters + 10f
     }
 }

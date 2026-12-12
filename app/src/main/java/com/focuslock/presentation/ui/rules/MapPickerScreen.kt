@@ -54,11 +54,8 @@ import com.focuslock.presentation.ui.components.CircleIconButton
 import com.focuslock.presentation.ui.components.CompactButton
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusButton
-import com.focuslock.presentation.ui.theme.P.canvas
 import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.line
 import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.surface
 import com.focuslock.presentation.ui.theme.P.accent
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -239,45 +236,29 @@ fun MapPickerScreen(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "${radius.toInt()} m",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = P.ink,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(30, 50, 100, 200, 500).forEach { preset ->
-                    TextButton(onClick = { radius = preset.toFloat() }) {
-                        Text(
-                            "${preset}m",
-                            color = if (radius.toInt() == preset) P.ink else P.muted,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (radius.toInt() == preset) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                }
-            }
-            Slider(
-                value = radius,
-                onValueChange = { radius = it },
-                valueRange = 30f..2000f,
-                steps = 196,
-                colors = SliderDefaults.colors(
-                    thumbColor = P.ink,
-                    activeTrackColor = P.ink,
-                    inactiveTrackColor = P.line
-                )
+                text = "10 m",
+                style = MaterialTheme.typography.titleMedium,
+                color = P.ink,
+                fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
-                color = P.muted,
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(12.dp))
-            FocusButton(
-                text = "Use this location",
-                onClick = { onDone(lat, lng, radius.toInt()) }
-            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Radius fixed to 10m for precise blocking. GPS accuracy can vary by device and environment.",
+            color = P.muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
+            color = P.muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(12.dp))
+        FocusButton(
+            text = "Use this location",
+            onClick = { onDone(lat, lng, 10) }
+        )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = "© OpenStreetMap contributors",

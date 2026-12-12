@@ -22,7 +22,7 @@ data class RuleEditorUiState(
     val name: String = "",
     val latitude: String = "0.0",
     val longitude: String = "0.0",
-    val radiusMeters: String = "200",
+    val radiusMeters: String = "10",
     val wifiSsid: String = "",
     val blockedApps: List<String> = emptyList(),
     val blockedDomains: List<String> = emptyList(),
@@ -55,7 +55,7 @@ class RuleEditorViewModel @Inject constructor(
                 name = rule.name,
                 latitude = rule.latitude.toString(),
                 longitude = rule.longitude.toString(),
-                radiusMeters = rule.radiusMeters.toString(),
+                radiusMeters = rule.radiusMeters.coerceIn(10, 10).toString(),
                 wifiSsid = rule.wifiSsid.orEmpty(),
                 blockedApps = rule.blockedAppPackages,
                 blockedDomains = rule.blockedDomains,
@@ -89,7 +89,7 @@ class RuleEditorViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(
             latitude = lat.toString(),
             longitude = lng.toString(),
-            radiusMeters = radiusMeters.toString()
+            radiusMeters = radiusMeters.coerceIn(10, 10).toString()
         )
     }
 
@@ -119,7 +119,7 @@ class RuleEditorViewModel @Inject constructor(
         when {
             s.name.isBlank() -> { _uiState.value = s.copy(error = "Name is required"); return }
             lat == null || lng == null -> { _uiState.value = s.copy(error = "Invalid coordinates"); return }
-            radius == null || radius !in 30..2000 -> { _uiState.value = s.copy(error = "Radius must be 30-2000m"); return }
+            radius == null || radius !in 10..10 -> { _uiState.value = s.copy(error = "Radius must be 10m"); return }
         }
         viewModelScope.launch {
             _uiState.value = s.copy(isSaving = true, error = null)

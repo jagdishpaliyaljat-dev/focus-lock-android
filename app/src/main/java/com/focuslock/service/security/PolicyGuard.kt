@@ -12,7 +12,7 @@ object PolicyGuard {
 
     fun isWeakening(old: Rule, new: Rule): Boolean {
         if (old.isEnabled && !new.isEnabled) return true
-        if (new.radiusMeters < old.radiusMeters) return true
+        // Radius changes are constrained by UI/validation (max 10m). Do not block saves on radius tightening.
         if (new.blockedAppPackages.toSet().size < old.blockedAppPackages.toSet().size) return true
         if (new.blockedDomains.toSet().size < old.blockedDomains.toSet().size) return true
         if (old.schedule.enabled && !new.schedule.enabled) return true

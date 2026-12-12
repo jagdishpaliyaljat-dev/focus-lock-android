@@ -71,13 +71,9 @@ import com.focuslock.presentation.ui.components.Hairline
 import com.focuslock.presentation.ui.components.Notice
 import com.focuslock.presentation.ui.components.NoticeTone
 import com.focuslock.presentation.ui.components.SectionHeading
-import com.focuslock.presentation.ui.theme.P.canvas
 import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.inkSoft
 import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.muted
 import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
 import com.focuslock.presentation.ui.theme.P.accentSoft
 import com.focuslock.presentation.viewmodel.RuleEditorViewModel
 import kotlin.math.roundToInt
@@ -112,7 +108,7 @@ fun RuleEditorScreen(
     val appLabels = remember(state.blockedApps) {
         state.blockedApps.map { resolveAppLabel(context, it) }
     }
-    val radius = state.radiusMeters.toFloatOrNull()?.coerceIn(30f, 2000f) ?: 200f
+    val radius = 10f
     val hasLocation = (state.latitude.toDoubleOrNull() ?: 0.0) != 0.0 ||
         (state.longitude.toDoubleOrNull() ?: 0.0) != 0.0
 
@@ -200,7 +196,7 @@ fun RuleEditorScreen(
                                 onPickLocation(
                                     state.latitude.toDoubleOrNull() ?: 0.0,
                                     state.longitude.toDoubleOrNull() ?: 0.0,
-                                    state.radiusMeters.toIntOrNull() ?: 200
+                                    10
                                 )
                             },
                             icon = Icons.Rounded.Map
@@ -220,29 +216,18 @@ fun RuleEditorScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "${radius.roundToInt()} m",
+                            text = "10 m",
                             style = MaterialTheme.typography.titleSmall,
                             color = P.ink,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Slider(
-                        value = radius,
-                        onValueChange = { viewModel.updateRadius(it.roundToInt().toString()) },
-                        valueRange = 30f..2000f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = P.ink,
-                            activeTrackColor = P.ink,
-                            inactiveTrackColor = P.line,
-                            activeTickColor = androidx.compose.ui.graphics.Color.Transparent,
-                            inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent
-                        )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Fixed to 10m for precise blocking. GPS accuracy can vary by device and environment.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = P.muted
                     )
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("30 m", style = MaterialTheme.typography.bodySmall, color = P.muted)
-                        Spacer(Modifier.weight(1f))
-                        Text("2 km", style = MaterialTheme.typography.bodySmall, color = P.muted)
-                    }
                 }
 
                 Spacer(Modifier.height(26.dp))
