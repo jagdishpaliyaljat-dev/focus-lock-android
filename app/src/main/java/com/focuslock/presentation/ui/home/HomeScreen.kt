@@ -368,7 +368,7 @@ private fun QuickMetricCard(
     FocusCard(
         modifier = modifier.height(139.dp),
         cornerRadius = 24.dp,
-        contentPadding = 16
+        contentPadding = 16.dp
     ) {
         Icon(
             imageVector = icon,

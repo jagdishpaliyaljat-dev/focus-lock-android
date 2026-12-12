@@ -245,7 +245,7 @@ private fun RuleCard(
         container = if (rule.isEnabled) P.surface else P.canvasAlt,
         borderColor = if (rule.isEnabled) P.line else P.lineSoft,
         cornerRadius = 26.dp,
-        contentPadding = 18
+        contentPadding = 18.dp
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
