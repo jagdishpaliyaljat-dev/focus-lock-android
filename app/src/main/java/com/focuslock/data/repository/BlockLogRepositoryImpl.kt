@@ -36,6 +36,11 @@ class BlockLogRepositoryImpl @Inject constructor(
 
     override suspend fun countThisMonth(): Int = blockLogDao.countThisMonth(getStartOfMonth())
 
+    override suspend fun countInRange(startTime: Long, endTime: Long): Int =
+        blockLogDao.countInRange(startTime, endTime)
+
+    override suspend fun countTotal(): Int = blockLogDao.countTotal()
+
     override suspend fun countTodayByType(type: BlockType): Int =
         blockLogDao.countTodayByType(type, getStartOfDay())
 
@@ -48,6 +53,30 @@ class BlockLogRepositoryImpl @Inject constructor(
         val startTime = System.currentTimeMillis() - lastDays.toLong() * 24 * 60 * 60 * 1000
         return blockLogDao.getDailyCounts(startTime).map { rows ->
             rows.map { BlockLogRepository.DailyCount(it.day, it.count) }
+        }
+    }
+
+    override fun getTopBlockedPackages(startTime: Long, limit: Int): Flow<List<BlockLogRepository.TargetCount>> {
+        return blockLogDao.getTopBlockedPackages(startTime, limit).map { rows ->
+            rows.map { BlockLogRepository.TargetCount(it.label, it.count) }
+        }
+    }
+
+    override fun getTopBlockedDomains(startTime: Long, limit: Int): Flow<List<BlockLogRepository.TargetCount>> {
+        return blockLogDao.getTopBlockedDomains(startTime, limit).map { rows ->
+            rows.map { BlockLogRepository.TargetCount(it.label, it.count) }
+        }
+    }
+
+    override fun getTypeBreakdown(startTime: Long): Flow<List<BlockLogRepository.TypeCount>> {
+        return blockLogDao.getTypeBreakdown(startTime).map { rows ->
+            rows.map { BlockLogRepository.TypeCount(it.type, it.count) }
+        }
+    }
+
+    override fun getHourlyCounts(startTime: Long): Flow<List<BlockLogRepository.HourlyCount>> {
+        return blockLogDao.getHourlyCounts(startTime).map { rows ->
+            rows.map { BlockLogRepository.HourlyCount(it.hour, it.count) }
         }
     }
 

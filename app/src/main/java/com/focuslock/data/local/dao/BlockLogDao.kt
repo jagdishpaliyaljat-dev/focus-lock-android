@@ -38,6 +38,12 @@ interface BlockLogDao {
     @Query("SELECT COUNT(*) FROM block_logs WHERE timestamp >= :startOfMonth")
     suspend fun countThisMonth(startOfMonth: Long): Int
 
+    @Query("SELECT COUNT(*) FROM block_logs WHERE timestamp >= :startTime AND timestamp < :endTime")
+    suspend fun countInRange(startTime: Long, endTime: Long): Int
+
+    @Query("SELECT COUNT(*) FROM block_logs")
+    suspend fun countTotal(): Int
+
     @Query("SELECT COUNT(*) FROM block_logs WHERE type = :type AND timestamp >= :startOfDay")
     suspend fun countTodayByType(type: BlockType, startOfDay: Long): Int
 
@@ -48,5 +54,26 @@ interface BlockLogDao {
             "FROM block_logs WHERE timestamp >= :startTime GROUP BY day ORDER BY day")
     fun getDailyCounts(startTime: Long): Flow<List<DailyCount>>
 
+    @Query("SELECT targetPackage as label, COUNT(*) as count FROM block_logs " +
+            "WHERE timestamp >= :startTime AND targetPackage IS NOT NULL AND targetPackage != '' " +
+            "GROUP BY targetPackage ORDER BY count DESC LIMIT :limit")
+    fun getTopBlockedPackages(startTime: Long, limit: Int): Flow<List<TargetCount>>
+
+    @Query("SELECT targetDomain as label, COUNT(*) as count FROM block_logs " +
+            "WHERE timestamp >= :startTime AND targetDomain IS NOT NULL AND targetDomain != '' " +
+            "GROUP BY targetDomain ORDER BY count DESC LIMIT :limit")
+    fun getTopBlockedDomains(startTime: Long, limit: Int): Flow<List<TargetCount>>
+
+    @Query("SELECT type as type, COUNT(*) as count FROM block_logs " +
+            "WHERE timestamp >= :startTime GROUP BY type ORDER BY count DESC")
+    fun getTypeBreakdown(startTime: Long): Flow<List<TypeCount>>
+
+    @Query("SELECT CAST(strftime('%H', timestamp/1000, 'unixepoch', 'localtime') AS INTEGER) as hour, COUNT(*) as count " +
+            "FROM block_logs WHERE timestamp >= :startTime GROUP BY hour ORDER BY hour")
+    fun getHourlyCounts(startTime: Long): Flow<List<HourlyCount>>
+
     data class DailyCount(val day: String, val count: Int)
+    data class TargetCount(val label: String, val count: Int)
+    data class TypeCount(val type: BlockType, val count: Int)
+    data class HourlyCount(val hour: Int, val count: Int)
 }
