@@ -30,11 +30,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
-
-      - name: Run unit tests (Robolectric launch smoke test)
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Build debug APK and run unit tests
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
 
       - name: Copy APK
         run: cp app/build/outputs/apk/debug/app-debug.apk FocusLock-debug.apk
@@ -46,6 +43,75 @@ jobs:
           path: FocusLock-debug.apk
           retention-days: 30
 
+  emulator-test:
+    name: Android emulator smoke test
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: FocusLock-debug-apk
+          path: ci
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none -no-snapshot
+          script: bash scripts/emulator-smoke-test.sh ci/FocusLock-debug.apk
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-test-evidence
+          path: |
+            emulator-home.png
+            emulator-logcat.txt
+            services.txt
+            accessibility.txt
+            crash.txt
+            window.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    name: Publish debug APK
+    needs: emulator-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download tested APK
+        uses: actions/download-artifact@v4
+        with:
+          name: FocusLock-debug-apk
+          path: dist
+
+      - name: Prepare release asset
+        id: checksum
+        run: |
+          cp dist/FocusLock-debug.apk FocusLock-debug.apk
+          echo "value=$(sha256sum FocusLock-debug.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Publish APK release
         uses: softprops/action-gh-release@v2
         with:
@@ -53,5 +119,10 @@ jobs:
           name: Focus Lock build ${{ github.run_number }}
           body: |
             Automatic debug APK build.
+
             Commit: ${{ github.sha }}
+            Checksum (SHA-256): ${{ steps.checksum.outputs.value }}
+
+            This build passed the unit tests and the Android emulator smoke test
+            (install, onboarding, home screen, foreground service, accessibility service).
           files: FocusLock-debug.apk
