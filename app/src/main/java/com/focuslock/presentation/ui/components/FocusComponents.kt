@@ -79,6 +79,9 @@ fun FocusBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val accentGlow = P.accent.copy(alpha = 0.26f)
+    val lineFaint = P.line.copy(alpha = 0.55f)
+    val inkFaint = P.ink.copy(alpha = 0.045f)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -87,7 +90,7 @@ fun FocusBackground(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(P.accent.copy(alpha = 0.26f), Color.Transparent),
+                    colors = listOf(accentGlow, Color.Transparent),
                     center = Offset(size.width * 1.04f, size.height * 0.02f),
                     radius = size.width * 0.82f
                 ),
@@ -95,13 +98,13 @@ fun FocusBackground(
                 center = Offset(size.width * 1.04f, size.height * 0.02f)
             )
             drawCircle(
-                color = P.line.copy(alpha = 0.55f),
+                color = lineFaint,
                 radius = size.width * 0.43f,
                 center = Offset(size.width * 1.0f, size.height * 0.035f),
                 style = Stroke(width = 1.dp.toPx())
             )
             drawCircle(
-                color = P.ink.copy(alpha = 0.045f),
+                color = inkFaint,
                 radius = size.width * 0.68f,
                 center = Offset(size.width * -0.12f, size.height * 0.96f),
                 style = Stroke(width = 1.dp.toPx())

@@ -313,6 +313,8 @@ private fun StreakRing(progress: Float) {
         animationSpec = tween(900),
         label = "streakRing"
     )
+    val trackColor = P.canvas.copy(alpha = 0.15f)
+    val accentColor = P.accent
     Box(
         modifier = Modifier.size(88.dp),
         contentAlignment = Alignment.Center
@@ -322,7 +324,7 @@ private fun StreakRing(progress: Float) {
             val inset = stroke / 2
             val arcSize = Size(size.width - stroke, size.height - stroke)
             drawArc(
-                color = P.canvas.copy(alpha = 0.15f),
+                color = trackColor,
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -331,7 +333,7 @@ private fun StreakRing(progress: Float) {
                 style = Stroke(width = stroke, cap = StrokeCap.Round)
             )
             drawArc(
-                color = P.accent,
+                color = accentColor,
                 startAngle = -90f,
                 sweepAngle = 360f * animated,
                 useCenter = false,

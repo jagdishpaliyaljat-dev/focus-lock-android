@@ -53,6 +53,9 @@ fun LockScreen(
     onGoBack: () -> Unit = {},
     onEmergencyUnlock: () -> Unit = {}
 ) {
+    val accentGlow = P.accent.copy(alpha = 0.18f)
+    val canvasFaint = P.canvas.copy(alpha = 0.08f)
+    val canvasFainter = P.canvas.copy(alpha = 0.05f)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -61,7 +64,7 @@ fun LockScreen(
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(P.accent.copy(alpha = 0.18f), Color.Transparent),
+                    colors = listOf(accentGlow, Color.Transparent),
                     center = Offset(size.width * 0.5f, size.height * 0.28f),
                     radius = size.width * 0.7f
                 ),
@@ -69,13 +72,13 @@ fun LockScreen(
                 center = Offset(size.width * 0.5f, size.height * 0.28f)
             )
             drawCircle(
-                color = P.canvas.copy(alpha = 0.08f),
+                color = canvasFaint,
                 radius = size.width * 0.36f,
                 center = Offset(size.width * 0.5f, size.height * 0.28f),
                 style = Stroke(width = 1.dp.toPx())
             )
             drawCircle(
-                color = P.canvas.copy(alpha = 0.05f),
+                color = canvasFainter,
                 radius = size.width * 0.52f,
                 center = Offset(size.width * 0.5f, size.height * 0.28f),
                 style = Stroke(width = 1.dp.toPx())
