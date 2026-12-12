@@ -11,6 +11,7 @@ import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
 import com.focuslock.presentation.ui.lockscreen.LockOverlayActivity
 import com.focuslock.service.blocking.BlockingStateStore
+import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ class BlockingAccessibilityService : AccessibilityService() {
     @Inject lateinit var blockingStateStore: BlockingStateStore
     @Inject lateinit var blockLogRepository: BlockLogRepository
     @Inject lateinit var settingsRepository: SettingsRepository
+    @Inject lateinit var locationStateRefresher: LocationStateRefresher
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -48,6 +50,8 @@ class BlockingAccessibilityService : AccessibilityService() {
             packageNames = null
         }
         blockingStateStore.refresh()
+        // Seed location-active rules too, in case the foreground service is not up yet.
+        locationStateRefresher.requestRefresh(freshFix = false)
         Timber.i("BlockingAccessibilityService connected")
     }
 
