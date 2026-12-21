@@ -111,6 +111,20 @@ class RuleEditorViewModel @Inject constructor(
         )
     }
 
+    fun setStartMinute(minute: Int) {
+        _uiState.value = _uiState.value.copy(
+            scheduleEnabled = true,
+            startMinute = minute.coerceIn(0, 1439)
+        )
+    }
+
+    fun setEndMinute(minute: Int) {
+        _uiState.value = _uiState.value.copy(
+            scheduleEnabled = true,
+            endMinute = minute.coerceIn(0, 1439)
+        )
+    }
+
     fun save() {
         val s = _uiState.value
         val lat = s.latitude.toDoubleOrNull()

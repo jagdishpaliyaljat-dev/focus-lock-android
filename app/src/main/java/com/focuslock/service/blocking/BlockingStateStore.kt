@@ -53,6 +53,11 @@ class BlockingStateStore @Inject constructor(
 
     private val locationActiveRuleIds = ConcurrentHashMap.newKeySet<String>()
 
+    private val _locationActiveRuleIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Live set of rule IDs whose location/WiFi trigger is currently active. */
+    val locationActiveRuleIdsFlow: StateFlow<Set<String>> = _locationActiveRuleIdsFlow.asStateFlow()
+
     fun start() {
         scope.launch {
             securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
@@ -73,6 +78,13 @@ class BlockingStateStore @Inject constructor(
                 refresh()
             }
         }
+        scope.launch {
+            // Re-evaluate time windows periodically so status flips promptly at start/end minutes.
+            while (true) {
+                kotlinx.coroutines.delay(30_000L)
+                if (rulesSnapshot.isNotEmpty()) refresh()
+            }
+        }
     }
 
     @Synchronized
@@ -91,6 +103,7 @@ class BlockingStateStore @Inject constructor(
 
     fun setLocationActive(ruleId: String, active: Boolean) {
         if (active) locationActiveRuleIds.add(ruleId) else locationActiveRuleIds.remove(ruleId)
+        _locationActiveRuleIdsFlow.value = locationActiveRuleIds.toSet()
         refresh()
     }
 

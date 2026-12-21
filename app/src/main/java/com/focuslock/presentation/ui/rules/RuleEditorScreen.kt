@@ -35,10 +35,15 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,6 +91,8 @@ fun RuleEditorScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var pickingStartTime by remember { mutableStateOf(false) }
+    var pickingEndTime by remember { mutableStateOf(false) }
     var domainInput by rememberSaveable(ruleId) { mutableStateOf("") }
     var packageInput by rememberSaveable(ruleId) { mutableStateOf("") }
 
@@ -382,23 +389,54 @@ fun RuleEditorScreen(
                                 }
                             }
                             Spacer(Modifier.height(18.dp))
-                            Text(
-                                text = "Window",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = P.muted
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "${formatMinutes(state.startMinute)} — ${formatMinutes(state.endMinute)}",
-                                style = MaterialTheme.typography.headlineSmall.tabular(),
-                                color = P.ink
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Eyebrow("Lock time window")
+                                if (state.startMinute > state.endMinute) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = P.accentSoft
+                                    ) {
+                                        Text(
+                                            text = "OVERNIGHT",
+                                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                            color = P.accentDeep,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TimePickerTile(
+                                    label = "Start",
+                                    time = formatMinutes(state.startMinute),
+                                    onClick = { pickingStartTime = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TimePickerTile(
+                                    label = "End",
+                                    time = formatMinutes(state.endMinute),
+                                    onClick = { pickingEndTime = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 listOf(
                                     Triple("All day", 0, 1439),
                                     Triple("9 to 5", 9 * 60, 17 * 60),
-                                    Triple("Evening", 18 * 60, 23 * 60)
+                                    Triple("Evening", 18 * 60, 23 * 60),
+                                    Triple("Night", 22 * 60, 6 * 60)
                                 ).forEach { (label, start, end) ->
                                     FocusChip(
                                         text = label,
@@ -407,6 +445,12 @@ fun RuleEditorScreen(
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Locked only at this place during these hours. Outside this window or at another place, this rule stays off.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = P.muted
+                            )
                         }
                     }
 
@@ -522,6 +566,110 @@ fun RuleEditorScreen(
             }
         }
     }
+
+    if (pickingStartTime) {
+        TimePickerDialog(
+            title = "Start time",
+            initialMinuteOfDay = state.startMinute,
+            onDismiss = { pickingStartTime = false },
+            onConfirm = { minute ->
+                viewModel.setStartMinute(minute)
+                pickingStartTime = false
+            }
+        )
+    }
+
+    if (pickingEndTime) {
+        TimePickerDialog(
+            title = "End time",
+            initialMinuteOfDay = state.endMinute,
+            onDismiss = { pickingEndTime = false },
+            onConfirm = { minute ->
+                viewModel.setEndMinute(minute)
+                pickingEndTime = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun TimePickerTile(
+    label: String,
+    time: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = P.canvasAlt,
+        border = BorderStroke(1.dp, P.line),
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = P.muted,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Eyebrow(label, color = P.muted)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = time,
+                style = MaterialTheme.typography.headlineSmall.tabular(),
+                color = P.ink
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimePickerDialog(
+    title: String,
+    initialMinuteOfDay: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val pickerState = rememberTimePickerState(
+        initialHour = (initialMinuteOfDay / 60).coerceIn(0, 23),
+        initialMinute = (initialMinuteOfDay % 60).coerceIn(0, 59),
+        is24Hour = true
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = P.surface,
+        shape = RoundedCornerShape(26.dp),
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = P.ink
+            )
+        },
+        text = {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                TimePicker(state = pickerState)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pickerState.hour * 60 + pickerState.minute) }) {
+                Text("Set time", color = P.ink, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = P.muted)
+            }
+        }
+    )
 }
 
 @Composable

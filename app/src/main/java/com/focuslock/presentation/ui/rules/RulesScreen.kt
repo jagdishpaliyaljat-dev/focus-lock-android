@@ -136,7 +136,9 @@ fun RulesScreen(
                     }
                 }
                 else -> {
-                    val activeCount = state.rules.count { it.isEnabled && it.schedule.isActiveNow() }
+                    val activeCount = state.rules.count {
+                        it.isEnabled && it.id in state.locationActiveIds && it.schedule.isActiveNow()
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -169,6 +171,7 @@ fun RulesScreen(
                         items(state.rules, key = { it.id }) { rule ->
                             RuleCard(
                                 rule = rule,
+                                atLocation = rule.id in state.locationActiveIds,
                                 onToggle = { viewModel.toggleRule(rule.id, it) },
                                 onEdit = { onEditRule(rule.id) },
                                 onDelete = { pendingDelete = rule }
@@ -235,25 +238,31 @@ fun RulesScreen(
 @Composable
 private fun RuleCard(
     rule: Rule,
+    atLocation: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val activeNow = rule.isEnabled && rule.schedule.isActiveNow()
+    val inTimeWindow = rule.schedule.isActiveNow()
+    val activeNow = rule.isEnabled && atLocation && inTimeWindow
     val statusText = when {
         !rule.isEnabled -> "Paused"
-        activeNow -> "Active"
+        activeNow -> "Locked now"
+        atLocation && !inTimeWindow -> "At place · wait"
+        inTimeWindow -> "Away"
         else -> "Scheduled"
     }
     val statusContainer = when {
         !rule.isEnabled -> P.lineSoft
         activeNow -> P.accent
-        else -> P.accentSoft
+        atLocation && !inTimeWindow -> P.warnSoft
+        else -> P.canvasAlt
     }
     val statusContent = when {
         !rule.isEnabled -> P.muted
         activeNow -> P.hero
-        else -> P.accentDeep
+        atLocation && !inTimeWindow -> P.warn
+        else -> P.inkSoft
     }
 
     FocusCard(
