@@ -1,13 +1,19 @@
 package com.focuslock.presentation.viewmodel
 
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.Settings
+import com.focuslock.receiver.DeviceAdminReceiver
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.PinHasher
 import com.focuslock.service.security.PolicyGuard
+import com.focuslock.service.security.SecurityStateStore
+import com.focuslock.service.security.UninstallProtectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,11 +27,43 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val blockingStateStore: BlockingStateStore,
-    private val locationStateRefresher: LocationStateRefresher
+    private val locationStateRefresher: LocationStateRefresher,
+    private val securityStateStore: SecurityStateStore
 ) : ViewModel() {
 
     /** Live count of rules whose location trigger and schedule are active. */
     val activeRuleCount = blockingStateStore.activeRuleCount
+
+    /** Live uninstall protection state (ON/OFF + once-per-month unlock quota). */
+    val uninstallProtection: StateFlow<UninstallProtectionState> =
+        securityStateStore.uninstallProtectionStateFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UninstallProtectionState())
+
+    fun enableUninstallProtection() {
+        viewModelScope.launch {
+            securityStateStore.setUninstallProtectionEnabled(true)
+            _message.value = "Uninstall protection enabled. Uninstall is now allowed only once per month."
+        }
+    }
+
+    fun requestMonthlyUninstallUnlock(context: Context) {
+        viewModelScope.launch {
+            val granted = securityStateStore.grantMonthlyUninstallUnlock()
+            if (granted) {
+                runCatching {
+                    val dpm = context.getSystemService(DevicePolicyManager::class.java)
+                    val component = ComponentName(context, DeviceAdminReceiver::class.java)
+                    if (dpm?.isAdminActive(component) == true) {
+                        dpm.removeActiveAdmin(component)
+                    }
+                }
+                _message.value = "Uninstall unlocked for 15 minutes (1/1 used this month). You can uninstall Focus Lock now."
+            } else {
+                val nextDate = SecurityStateStore.nextMonthFirstDayLabel()
+                _message.value = "Monthly uninstall unlock already used. Next available on $nextDate."
+            }
+        }
+    }
 
     fun refreshProtectionState() {
         blockingStateStore.refresh()

@@ -16,7 +16,7 @@ class DeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         Timber.w("Device admin disable requested")
-        return "Focus Lock is protecting your focus. Turn off active lock/rules before disabling admin or uninstalling."
+        return "Uninstall protection is active. Focus Lock can only be unlocked for uninstall once per month from Settings > Security."
     }
 
     override fun onDisabled(context: Context, intent: Intent) {

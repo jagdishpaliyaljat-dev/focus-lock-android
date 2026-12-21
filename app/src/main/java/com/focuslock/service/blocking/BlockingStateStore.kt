@@ -40,6 +40,12 @@ class BlockingStateStore @Inject constructor(
     @Volatile
     private var emergencyUnlockUntil: Long = 0L
 
+    @Volatile
+    private var uninstallProtectionEnabled: Boolean = false
+
+    @Volatile
+    private var uninstallUnlockUntilEpochMs: Long = 0L
+
     private val _activeRuleCount = MutableStateFlow(0)
 
     /** Live count of rules whose location trigger and schedule are active right now. */
@@ -51,6 +57,13 @@ class BlockingStateStore @Inject constructor(
         scope.launch {
             securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
                 emergencyUnlockUntil = until
+                refresh()
+            }
+        }
+        scope.launch {
+            securityStateStore.uninstallProtectionStateFlow.collectLatest { state ->
+                uninstallProtectionEnabled = state.enabled
+                uninstallUnlockUntilEpochMs = state.unlockUntilEpochMs
                 refresh()
             }
         }
@@ -86,6 +99,20 @@ class BlockingStateStore @Inject constructor(
     fun reasonFor(packageName: String): String? = activeRuleNames[packageName]
 
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
+
+    /**
+     * Returns true when uninstall protection should block Settings/package-installer flows.
+     * Paused only during the once-per-month 15-minute uninstall window.
+     */
+    fun isUninstallProtectionActive(): Boolean {
+        val nowEpoch = System.currentTimeMillis()
+        val monthlyUnlockActive = SecurityStateStore.isUninstallUnlockWindowActive(
+            untilEpochMs = uninstallUnlockUntilEpochMs,
+            nowEpochMs = nowEpoch
+        )
+        if (monthlyUnlockActive) return false
+        return uninstallProtectionEnabled || _activeRuleCount.value > 0
+    }
 
     fun snapshotPackages(): Set<String> = blockedPackages
 

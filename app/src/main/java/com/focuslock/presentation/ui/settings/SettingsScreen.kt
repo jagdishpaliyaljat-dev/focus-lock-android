@@ -2,10 +2,14 @@ package com.focuslock.presentation.ui.settings
 
 import android.Manifest
 import android.app.Activity
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -81,6 +85,8 @@ import com.focuslock.presentation.ui.components.SectionHeading
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.SettingsViewModel
+import com.focuslock.receiver.DeviceAdminReceiver
+import com.focuslock.service.security.UninstallProtectionState
 import com.focuslock.util.PermissionUtils
 
 @Composable
@@ -93,6 +99,7 @@ fun SettingsScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val pinChallengePending by viewModel.pinChallengePending.collectAsStateWithLifecycle()
     val activeRules by viewModel.activeRuleCount.collectAsStateWithLifecycle()
+    val uninstallState by viewModel.uninstallProtection.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val vpnPrepareLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -250,6 +257,11 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(4.dp))
             SectionHeading(title = "Security", index = "03")
+            UninstallProtectionCard(
+                state = uninstallState,
+                onEnable = { viewModel.enableUninstallProtection() },
+                onRequestMonthlyUnlock = { viewModel.requestMonthlyUninstallUnlock(context) }
+            )
             FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FeatureIcon(Icons.Rounded.Lock)
@@ -369,6 +381,242 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun UninstallProtectionCard(
+    state: UninstallProtectionState,
+    onEnable: () -> Unit,
+    onRequestMonthlyUnlock: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var adminActive by remember { mutableStateOf(isDeviceAdminActive(context)) }
+    var showConfirmUnlock by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                adminActive = isDeviceAdminActive(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val unlockWindowActive = state.isUnlockWindowActive()
+    val canUseUnlock = state.canUseMonthlyUnlock()
+    val nextAvailable = remember(state.lastUnlockMonth) { state.nextAvailableLabel() }
+
+    val badgeText = when {
+        unlockWindowActive -> "Unlocked"
+        state.enabled -> "Protected"
+        else -> "Off"
+    }
+    val badgeBg = when {
+        unlockWindowActive -> P.warnSoft
+        state.enabled -> P.accent
+        else -> P.canvasAlt
+    }
+    val badgeFg = when {
+        unlockWindowActive -> P.warn
+        state.enabled -> P.hero
+        else -> P.muted
+    }
+
+    FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (state.enabled && !unlockWindowActive) P.hero else P.canvasAlt),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = if (state.enabled && !unlockWindowActive) P.accent else P.ink,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Uninstall protection", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                Text(
+                    text = "Once ON, uninstall is allowed only once per month.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = P.muted
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(shape = CircleShape, color = badgeBg) {
+                Text(
+                    text = badgeText.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = badgeFg,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Device admin",
+                style = MaterialTheme.typography.bodyMedium,
+                color = P.inkSoft,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (adminActive) P.accentSoft else P.dangerSoft
+            ) {
+                Text(
+                    text = if (adminActive) "Active" else "Not active",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (adminActive) P.accentDeep else P.danger,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Monthly uninstall pass",
+                style = MaterialTheme.typography.bodyMedium,
+                color = P.inkSoft,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (canUseUnlock) P.canvasAlt else P.dangerSoft
+            ) {
+                Text(
+                    text = if (canUseUnlock) "1 / 1 left" else "0 / 1 left",
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    color = if (canUseUnlock) P.ink else P.danger,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        when {
+            unlockWindowActive -> {
+                Notice(
+                    text = "Uninstall window is open for 15 minutes (this month's 1/1 pass is used). Protection resumes automatically after 15 minutes if you keep the app.",
+                    tone = NoticeTone.Warm
+                )
+                Spacer(Modifier.height(12.dp))
+                FocusButton(
+                    text = "Open app info to uninstall",
+                    onClick = {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                        )
+                    },
+                    variant = FocusButtonVariant.Secondary
+                )
+            }
+            !state.enabled -> {
+                if (!adminActive) {
+                    CompactButton(
+                        text = "Activate device admin",
+                        onClick = {
+                            val component = ComponentName(context, DeviceAdminReceiver::class.java)
+                            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
+                                putExtra(
+                                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                    "Focus Lock uses Device Admin to block uninstall. Once enabled, uninstall is allowed only once per month."
+                                )
+                            }
+                            context.startActivity(intent)
+                        }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                FocusButton(
+                    text = "Turn on uninstall protection",
+                    onClick = {
+                        if (!adminActive) {
+                            val component = ComponentName(context, DeviceAdminReceiver::class.java)
+                            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
+                                putExtra(
+                                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                    "Focus Lock uses Device Admin to block uninstall. Once enabled, uninstall is allowed only once per month."
+                                )
+                            }
+                            context.startActivity(intent)
+                        } else {
+                            onEnable()
+                        }
+                    }
+                )
+            }
+            else -> {
+                if (!canUseUnlock) {
+                    Notice(
+                        text = "This month's uninstall unlock is already used. Next unlock available on $nextAvailable.",
+                        tone = NoticeTone.Danger
+                    )
+                } else {
+                    FocusButton(
+                        text = "Allow uninstall (1/month)",
+                        onClick = { showConfirmUnlock = true },
+                        variant = FocusButtonVariant.Secondary
+                    )
+                }
+            }
+        }
+    }
+
+    if (showConfirmUnlock) {
+        AlertDialog(
+            onDismissRequest = { showConfirmUnlock = false },
+            containerColor = P.surface,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text(
+                    text = "Use monthly uninstall pass?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = P.ink
+                )
+            },
+            text = {
+                Text(
+                    text = "This uses your only uninstall unlock for this month (1/1). Device Admin will be disabled and uninstall protection will pause for 15 minutes. Next pass unlocks on $nextAvailable.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = P.muted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmUnlock = false
+                    onRequestMonthlyUnlock()
+                }) {
+                    Text("Unlock (1/month)", color = P.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmUnlock = false }) {
+                    Text("Keep protected", color = P.ink)
+                }
+            }
+        )
+    }
+}
+
+private fun isDeviceAdminActive(context: android.content.Context): Boolean {
+    val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+    val component = ComponentName(context, DeviceAdminReceiver::class.java)
+    return dpm.isAdminActive(component)
 }
 
 @Composable

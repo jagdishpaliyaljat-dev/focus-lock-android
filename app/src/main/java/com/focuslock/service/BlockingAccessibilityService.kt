@@ -87,9 +87,9 @@ class BlockingAccessibilityService : AccessibilityService() {
         // throttled because content-changed events can arrive many times per second.
         refreshStateIfStale()
 
-        val protectionActive = blockingStateStore.isProtectionActive()
+        val uninstallProtectionActive = blockingStateStore.isUninstallProtectionActive()
         val blockedByRule = blockingStateStore.isBlocked(packageName)
-        val blockedByProtection = protectionActive && isUninstallProtectionPackage(packageName)
+        val blockedByProtection = uninstallProtectionActive && isUninstallProtectionPackage(packageName)
         if (!blockedByRule && !blockedByProtection) return
 
         val now = SystemClock.elapsedRealtime()
