@@ -1,10 +1,11 @@
 package com.focuslock.presentation.ui.home
 
-import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -42,9 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,15 +68,8 @@ import com.focuslock.presentation.ui.components.Hairline
 import com.focuslock.presentation.ui.components.InkCard
 import com.focuslock.presentation.ui.components.SectionHeading
 import com.focuslock.presentation.ui.components.StatusPill
-import com.focuslock.presentation.ui.theme.P.canvas
-import com.focuslock.presentation.ui.theme.P.dangerSoft
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.inkSoft
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.HomeViewModel
 import com.focuslock.util.PermissionUtils
 import java.time.LocalTime
@@ -125,7 +120,7 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 28.dp)
+                .padding(top = 14.dp, bottom = 36.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -139,30 +134,33 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(30.dp))
             Eyebrow(dateLine)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = greeting,
                 style = MaterialTheme.typography.displaySmall,
                 color = P.ink
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = if (state.isFocusActive) {
-                    "Quiet mode is on. Keep the good work close."
+                    "Quiet mode is active. Stay with what matters."
                 } else {
-                    "A little less noise. A little more you."
+                    "A little less noise. A little more clarity."
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = P.muted,
-                modifier = Modifier.fillMaxWidth(0.82f)
+                modifier = Modifier.fillMaxWidth(0.88f)
             )
 
-            Spacer(Modifier.height(26.dp))
-            StreakHero(streakDays = state.streakDays)
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(22.dp))
+            StreakHero(
+                streakDays = state.streakDays,
+                isFocusActive = state.isFocusActive
+            )
 
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -190,9 +188,10 @@ fun HomeScreen(
                 onClick = onOpenSettings
             )
 
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(28.dp))
             SectionHeading(
                 title = "Your places",
+                index = "01",
                 action = {
                     CompactButton(
                         text = "New",
@@ -205,7 +204,7 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
 
             if (state.activeRules.isEmpty()) {
-                FocusCard {
+                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -213,14 +212,14 @@ fun HomeScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(46.dp)
-                                .background(P.accentSoft, CircleShape),
+                                .size(44.dp)
+                                .background(P.accentSoft, RoundedCornerShape(13.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Place,
                                 contentDescription = null,
-                                tint = P.ink,
+                                tint = P.accentDeep,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -232,7 +231,7 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Add the first place where focus should take over.",
+                                text = "Add your first place where focus takes over.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = P.muted
                             )
@@ -240,7 +239,10 @@ fun HomeScreen(
                     }
                 }
             } else {
-                RulesPreview(rules = state.activeRules.take(3), onOpenRules = onOpenRules)
+                RulesPreview(
+                    rules = state.activeRules.take(3),
+                    onOpenRules = onOpenRules
+                )
             }
 
             Spacer(Modifier.height(18.dp))
@@ -249,11 +251,12 @@ fun HomeScreen(
                 onClick = onAddRule,
                 leadingIcon = Icons.Rounded.Add
             )
+
             Spacer(Modifier.height(22.dp))
             Text(
                 text = "ON-DEVICE  ·  NO ACCOUNT  ·  NO TRACKING",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                color = P.muted.copy(alpha = 0.7f),
+                color = P.muted.copy(alpha = 0.72f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -262,14 +265,38 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StreakHero(streakDays: Int) {
+private fun StreakHero(
+    streakDays: Int,
+    isFocusActive: Boolean
+) {
     val progress = when {
         streakDays <= 0 -> 0f
         streakDays % 30 == 0 -> 1f
         else -> (streakDays % 30) / 30f
     }
-    InkCard(cornerRadius = 32.dp, contentPadding = 20.dp) {
-        Eyebrow("Current streak", color = P.canvas.copy(alpha = 0.55f))
+    InkCard(cornerRadius = 28.dp, contentPadding = 22.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Eyebrow("Current streak", color = P.heroMuted)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(if (isFocusActive) P.accent else P.heroMuted, CircleShape)
+                )
+                Text(
+                    text = if (isFocusActive) "PROTECTED" else "STANDBY",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                    color = if (isFocusActive) P.accent else P.heroMuted
+                )
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -279,13 +306,15 @@ private fun StreakHero(streakDays: Int) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "$streakDays",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 76.sp, lineHeight = 72.sp),
-                        color = P.canvas
+                        style = MaterialTheme.typography.displayLarge
+                            .tabular()
+                            .copy(fontSize = 72.sp, lineHeight = 68.sp),
+                        color = P.onHero
                     )
                     Text(
                         text = if (streakDays == 1) "day" else "days",
                         style = MaterialTheme.typography.titleSmall,
-                        color = P.canvas.copy(alpha = 0.6f),
+                        color = P.heroMuted,
                         modifier = Modifier.padding(start = 9.dp, bottom = 10.dp)
                     )
                 }
@@ -294,13 +323,14 @@ private fun StreakHero(streakDays: Int) {
                     text = if (streakDays <= 0) {
                         "Today can be day one. Start small."
                     } else {
-                        "You've kept the noise out for $streakDays ${if (streakDays == 1) "day" else "days"} straight."
+                        "Noise kept out for $streakDays ${if (streakDays == 1) "day" else "days"} straight."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = P.canvas.copy(alpha = 0.64f),
+                    color = P.heroMuted,
                     modifier = Modifier.fillMaxWidth(0.95f)
                 )
             }
+            Spacer(Modifier.width(12.dp))
             StreakRing(progress = progress)
         }
     }
@@ -310,13 +340,13 @@ private fun StreakHero(streakDays: Int) {
 private fun StreakRing(progress: Float) {
     val animated by animateFloatAsState(
         targetValue = progress,
-        animationSpec = tween(900),
+        animationSpec = tween(850),
         label = "streakRing"
     )
-    val trackColor = P.canvas.copy(alpha = 0.15f)
+    val trackColor = P.onHero.copy(alpha = 0.14f)
     val accentColor = P.accent
     Box(
-        modifier = Modifier.size(88.dp),
+        modifier = Modifier.size(86.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -347,13 +377,13 @@ private fun StreakRing(progress: Float) {
                 imageVector = Icons.Rounded.LocalFireDepartment,
                 contentDescription = null,
                 tint = P.accent,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = "30D",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                color = P.canvas.copy(alpha = 0.45f)
+                style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 0.8.sp),
+                color = P.heroMuted
             )
         }
     }
@@ -364,32 +394,39 @@ private fun QuickMetricCard(
     title: String,
     value: String,
     caption: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     modifier: Modifier = Modifier
 ) {
     FocusCard(
-        modifier = modifier.height(139.dp),
+        modifier = modifier.height(136.dp),
         cornerRadius = 24.dp,
         contentPadding = 16.dp
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = P.ink,
-            modifier = Modifier.size(18.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(P.canvasAlt, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = P.ink,
+                modifier = Modifier.size(17.dp)
+            )
+        }
         Spacer(Modifier.weight(1f))
         Eyebrow(title, color = P.muted)
         Spacer(Modifier.height(4.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall.tabular(),
             color = P.ink,
-            fontWeight = FontWeight.Normal
+            maxLines = 1
         )
         Text(
             text = caption,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.tabular(),
             color = P.muted,
             maxLines = 1
         )
@@ -402,26 +439,25 @@ private fun ProtectionStrip(
     hasRules: Boolean,
     onClick: () -> Unit
 ) {
-    val container = when {
-        !accessibilityOn -> P.dangerSoft
-        else -> P.accentSoft
-    }
+    val container = if (!accessibilityOn) P.dangerSoft else P.accentSoft
+    val borderColor = if (!accessibilityOn) P.danger.copy(alpha = 0.25f) else P.accentDeep.copy(alpha = 0.14f)
     val title = when {
         !accessibilityOn -> "Protection needs a tap"
-        hasRules -> "Protection is on"
+        hasRules -> "Protection is active"
         else -> "Ready for your first rule"
     }
     val body = when {
-        !accessibilityOn -> "Accessibility is off. Turn it on so blocked apps can't open."
-        hasRules -> "App blocking is live. Your places are being watched quietly."
-        else -> "Blocking works. Add a place to put it to work."
+        !accessibilityOn -> "Accessibility is off. Enable it so blocked apps stay locked."
+        hasRules -> "App blocking is live and watching your places quietly."
+        else -> "Blocking is ready. Add a place to put it to work."
     }
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(24.dp),
         color = container,
-        border = if (accessibilityOn) null else androidx.compose.foundation.BorderStroke(1.dp, P.line)
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -431,13 +467,14 @@ private fun ProtectionStrip(
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .background(P.ink, CircleShape),
+                    .background(P.hero, RoundedCornerShape(13.dp))
+                    .border(1.dp, P.heroLine, RoundedCornerShape(13.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
-                    tint = if (accessibilityOn) P.accent else P.canvas,
+                    tint = if (accessibilityOn) P.accent else P.onHero,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -452,13 +489,13 @@ private fun ProtectionStrip(
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodySmall,
-                    color = P.ink.copy(alpha = 0.62f)
+                    color = P.inkSoft
                 )
             }
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowRight,
                 contentDescription = "Open settings",
-                tint = P.ink.copy(alpha = 0.55f)
+                tint = P.inkSoft
             )
         }
     }
@@ -466,20 +503,20 @@ private fun ProtectionStrip(
 
 @Composable
 private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
-    FocusCard(cornerRadius = 26.dp, contentPadding = 0.dp) {
+    FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
         rules.forEachIndexed { index, rule ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenRules)
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(13.dp)
             ) {
                 Text(
                     text = (index + 1).toString().padStart(2, '0'),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = P.muted
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = P.mutedLight
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -488,7 +525,7 @@ private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
                         color = P.ink,
                         maxLines = 1
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = buildString {
                             append("${rule.radiusMeters} m")
@@ -497,7 +534,7 @@ private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
                             }
                             append("  ·  ${rule.schedule.getDisplayString()}")
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
                         color = P.muted,
                         maxLines = 1
                     )
@@ -511,7 +548,7 @@ private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = P.ink,
+                        tint = P.hero,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -525,14 +562,14 @@ private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onOpenRules)
-                .padding(horizontal = 18.dp, vertical = 15.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "Manage all rules",
                 style = MaterialTheme.typography.labelMedium,
                 color = P.inkSoft,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
             Icon(

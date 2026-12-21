@@ -1,8 +1,8 @@
 package com.focuslock.presentation.ui.components
 
-import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -45,44 +46,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.focuslock.presentation.ui.theme.P.canvas
-import com.focuslock.presentation.ui.theme.P.canvasAlt
-import com.focuslock.presentation.ui.theme.P.danger
-import com.focuslock.presentation.ui.theme.P.dangerSoft
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.inkSoft
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.lineSoft
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.mutedLight
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
 
-/** Shared editorial surface used behind every main screen. */
+/** Shared whisper-quiet editorial surface used behind every main screen. */
 @Composable
 fun FocusBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     val bg = P.canvas
-    val accentGlow = P.accent.copy(alpha = 0.26f)
-    val lineFaint = P.line.copy(alpha = 0.55f)
-    val inkFaint = P.ink.copy(alpha = 0.045f)
+    val accentGlow = P.accent.copy(alpha = if (P.isDark) 0.08f else 0.18f)
+    val lineFaint = P.line.copy(alpha = if (P.isDark) 0.35f else 0.55f)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -92,22 +81,16 @@ fun FocusBackground(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(accentGlow, Color.Transparent),
-                    center = Offset(size.width * 1.04f, size.height * 0.02f),
-                    radius = size.width * 0.82f
+                    center = Offset(size.width * 1.02f, size.height * 0.01f),
+                    radius = size.width * 0.72f
                 ),
-                radius = size.width * 0.82f,
-                center = Offset(size.width * 1.04f, size.height * 0.02f)
+                radius = size.width * 0.72f,
+                center = Offset(size.width * 1.02f, size.height * 0.01f)
             )
             drawCircle(
                 color = lineFaint,
-                radius = size.width * 0.43f,
-                center = Offset(size.width * 1.0f, size.height * 0.035f),
-                style = Stroke(width = 1.dp.toPx())
-            )
-            drawCircle(
-                color = inkFaint,
-                radius = size.width * 0.68f,
-                center = Offset(size.width * -0.12f, size.height * 0.96f),
+                radius = size.width * 0.44f,
+                center = Offset(size.width * 1.02f, size.height * 0.02f),
                 style = Stroke(width = 1.dp.toPx())
             )
         }
@@ -127,21 +110,29 @@ fun BrandMark(
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(if (dark) P.accent else P.hero),
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (dark) P.accent else P.hero)
+                .border(
+                    width = 1.dp,
+                    color = if (dark) Color.Transparent else P.heroLine,
+                    shape = RoundedCornerShape(10.dp)
+                ),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "fl",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    lineHeight = 21.sp
+                ),
                 color = if (dark) P.hero else P.accent,
                 letterSpacing = (-1).sp
             )
         }
         Text(
             text = "Focus Lock",
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(letterSpacing = (-0.2).sp),
             color = if (dark) P.onHero else P.ink,
             fontWeight = FontWeight.SemiBold
         )
@@ -158,10 +149,10 @@ fun StatusPill(
         modifier = modifier,
         shape = CircleShape,
         color = if (active) P.hero else P.surface,
-        border = if (active) null else BorderStroke(1.dp, P.line)
+        border = BorderStroke(1.dp, if (active) P.heroLine else P.line)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
@@ -172,7 +163,7 @@ fun StatusPill(
             )
             Text(
                 text = text.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
                 color = if (active) P.onHero else P.muted
             )
         }
@@ -188,7 +179,7 @@ fun Eyebrow(
     Text(
         text = text.uppercase(),
         modifier = modifier,
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
         color = color
     )
 }
@@ -227,7 +218,7 @@ fun ScreenHeader(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = P.muted,
-                modifier = Modifier.fillMaxWidth(0.88f)
+                modifier = Modifier.fillMaxWidth(0.92f)
             )
         }
     }
@@ -247,14 +238,17 @@ fun SectionHeading(
         if (index != null) {
             Text(
                 text = index,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    letterSpacing = 0.8.sp
+                ),
                 color = P.mutedLight,
                 modifier = Modifier.width(26.dp)
             )
         }
         Text(
             text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
             color = P.inkSoft,
             modifier = Modifier.weight(1f)
         )
@@ -262,7 +256,7 @@ fun SectionHeading(
     }
 }
 
-enum class FocusButtonVariant { Primary, Secondary, Quiet }
+enum class FocusButtonVariant { Primary, Secondary, Accent, Quiet }
 
 @Composable
 fun FocusButton(
@@ -274,32 +268,55 @@ fun FocusButton(
     leadingIcon: ImageVector? = null,
     showArrow: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.985f else 1f,
+        animationSpec = tween(100),
+        label = "btnScale"
+    )
+
     val container = when (variant) {
         FocusButtonVariant.Primary -> P.hero
         FocusButtonVariant.Secondary -> P.surface
+        FocusButtonVariant.Accent -> P.accent
         FocusButtonVariant.Quiet -> Color.Transparent
     }
     val content = when (variant) {
         FocusButtonVariant.Primary -> P.onHero
         FocusButtonVariant.Secondary -> P.ink
+        FocusButtonVariant.Accent -> P.hero
         FocusButtonVariant.Quiet -> P.inkSoft
     }
+    val border = when (variant) {
+        FocusButtonVariant.Primary -> BorderStroke(1.dp, P.heroLine)
+        FocusButtonVariant.Secondary -> BorderStroke(1.dp, P.line)
+        FocusButtonVariant.Accent -> null
+        FocusButtonVariant.Quiet -> null
+    }
     val shape = RoundedCornerShape(18.dp)
+
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .alpha(if (enabled) 1f else 0.45f),
         shape = shape,
         color = container,
         contentColor = content,
-        border = if (variant == FocusButtonVariant.Secondary) BorderStroke(1.dp, P.line) else null
+        border = border,
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .padding(start = 18.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .heightIn(min = 54.dp)
+                .padding(start = 18.dp, end = if (showArrow) 10.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (showArrow) Arrangement.Start else Arrangement.Center
         ) {
             if (leadingIcon != null) {
                 Icon(
@@ -315,7 +332,7 @@ fun FocusButton(
                 style = MaterialTheme.typography.titleSmall,
                 color = content,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
+                modifier = if (showArrow) Modifier.weight(1f) else Modifier
             )
             if (showArrow) {
                 Box(
@@ -326,6 +343,7 @@ fun FocusButton(
                             when (variant) {
                                 FocusButtonVariant.Primary -> P.accent
                                 FocusButtonVariant.Secondary -> P.hero
+                                FocusButtonVariant.Accent -> P.hero
                                 FocusButtonVariant.Quiet -> P.canvasAlt
                             }
                         ),
@@ -337,6 +355,7 @@ fun FocusButton(
                         tint = when (variant) {
                             FocusButtonVariant.Primary -> P.hero
                             FocusButtonVariant.Secondary -> P.onHero
+                            FocusButtonVariant.Accent -> P.accent
                             FocusButtonVariant.Quiet -> P.ink
                         },
                         modifier = Modifier.size(17.dp)
@@ -359,11 +378,13 @@ fun CompactButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.alpha(if (enabled) 1f else 0.45f),
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         shape = CircleShape,
-        color = if (dark) P.ink else P.surface,
-        contentColor = if (dark) P.canvas else P.ink,
-        border = if (dark) null else BorderStroke(1.dp, P.line)
+        color = if (dark) P.hero else P.surface,
+        contentColor = if (dark) P.onHero else P.ink,
+        border = BorderStroke(1.dp, if (dark) P.heroLine else P.line)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -443,7 +464,7 @@ fun FocusCard(
 @Composable
 fun InkCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
+    cornerRadius: Dp = 28.dp,
     contentPadding: Dp = 22.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -451,6 +472,7 @@ fun InkCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
         color = P.hero,
+        border = BorderStroke(1.dp, P.heroLine),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -473,6 +495,11 @@ fun FocusToggle(
         animationSpec = tween(180),
         label = "toggleTrack"
     )
+    val trackBorder by animateColorAsState(
+        targetValue = if (checked) P.heroLine else Color.Transparent,
+        animationSpec = tween(180),
+        label = "toggleBorder"
+    )
     val knob by animateColorAsState(
         targetValue = if (checked) P.accent else P.surfaceBright,
         animationSpec = tween(180),
@@ -490,7 +517,8 @@ fun FocusToggle(
             .height(30.dp)
             .clip(CircleShape)
             .background(track)
-            .alpha(if (enabled) 1f else 0.55f)
+            .border(1.dp, trackBorder, CircleShape)
+            .alpha(if (enabled) 1f else 0.5f)
             .then(
                 if (enabled) {
                     Modifier.clickable(
@@ -521,19 +549,23 @@ fun FocusChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.heightIn(min = 36.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) P.hero else P.surface,
         contentColor = if (selected) P.onHero else P.inkSoft,
-        border = if (selected) null else BorderStroke(1.dp, P.line),
+        border = BorderStroke(1.dp, if (selected) P.heroLine else P.line),
         tonalElevation = 0.dp
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            )
+        }
     }
 }
 
@@ -559,13 +591,13 @@ fun SelectionPill(
             Box(
                 modifier = Modifier
                     .size(14.dp)
-                    .border(1.dp, if (selected) P.ink else P.muted, CircleShape)
-                    .background(if (selected) P.ink else Color.Transparent, CircleShape)
+                    .border(1.dp, if (selected) P.hero else P.muted, CircleShape)
+                    .background(if (selected) P.hero else Color.Transparent, CircleShape)
             )
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
-                color = P.ink,
+                color = if (selected) P.hero else P.ink,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
         }
@@ -614,7 +646,7 @@ fun FocusTextField(
                 .clip(shape)
                 .background(P.surface)
                 .border(1.dp, borderColor, shape)
-                .padding(horizontal = 16.dp, vertical = if (singleLine) 15.dp else 14.dp),
+                .padding(horizontal = 16.dp, vertical = if (singleLine) 14.dp else 14.dp),
             enabled = enabled,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = P.ink),
             cursorBrush = SolidColor(P.ink),
@@ -669,14 +701,16 @@ fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     FocusTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
         placeholder = placeholder,
-        leadingIcon = Icons.Rounded.Search
+        leadingIcon = Icons.Rounded.Search,
+        trailing = trailing
     )
 }
 
@@ -748,19 +782,20 @@ fun EmptyState(
     ) {
         Box(
             modifier = Modifier
-                .size(68.dp)
+                .size(64.dp)
                 .clip(CircleShape)
-                .background(P.ink),
+                .background(P.hero)
+                .border(1.dp, P.heroLine, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = P.accent,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium,
@@ -773,10 +808,10 @@ fun EmptyState(
             style = MaterialTheme.typography.bodyMedium,
             color = P.muted,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 18.dp)
+            modifier = Modifier.padding(horizontal = 14.dp)
         )
         if (action != null) {
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             action()
         }
     }
@@ -827,8 +862,9 @@ fun MetaRow(
             }
             Text(
                 text = item,
-                style = MaterialTheme.typography.bodySmall,
-                color = color
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = color,
+                maxLines = 1
             )
         }
     }
@@ -847,7 +883,7 @@ fun LargeProgressRing(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val stroke = strokeWidth.toPx()
             val inset = stroke / 2
-            val arcSize = androidx.compose.ui.geometry.Size(
+            val arcSize = Size(
                 size.width - stroke,
                 size.height - stroke
             )

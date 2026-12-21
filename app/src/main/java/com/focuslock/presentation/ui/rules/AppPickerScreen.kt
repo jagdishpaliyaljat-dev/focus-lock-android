@@ -1,6 +1,5 @@
 package com.focuslock.presentation.ui.rules
 
-import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -49,12 +49,8 @@ import com.focuslock.presentation.ui.components.EmptyState
 import com.focuslock.presentation.ui.components.FocusBackground
 import com.focuslock.presentation.ui.components.ScreenHeader
 import com.focuslock.presentation.ui.components.SearchField
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.AppPickerViewModel
 
 @Composable
@@ -98,15 +94,27 @@ fun AppPickerScreen(
                 ScreenHeader(
                     eyebrow = "App blocking",
                     title = "What can wait?",
-                    subtitle = "Choose the apps that can't open while this rule is active."
+                    subtitle = "Choose apps that stay locked while this rule is active."
                 )
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 SearchField(
                     value = state.query,
                     onValueChange = viewModel::updateQuery,
-                    placeholder = "Search apps or package names"
+                    placeholder = "Search apps or package names",
+                    trailing = if (state.query.isNotEmpty()) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = P.muted,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { viewModel.updateQuery("") }
+                            )
+                        }
+                    } else null
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
             }
 
             when {
@@ -151,15 +159,15 @@ fun AppPickerScreen(
                 else -> {
                     Text(
                         text = "${state.filtered.size} APPS  ·  ${state.selectedPackages.size} SELECTED",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                        style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 1.2.sp),
                         color = P.muted,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(state.filtered, key = { it.packageName }) { app ->
                             AppRow(
@@ -186,16 +194,24 @@ private fun AppRow(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) P.accentSoft else Color.Transparent
+        color = if (selected) P.accentSoft else P.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) P.accentDeep.copy(alpha = 0.22f) else P.lineSoft
+        ),
+        tonalElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .background(if (selected) P.ink else P.surface, RoundedCornerShape(13.dp)),
+                    .size(40.dp)
+                    .background(
+                        color = if (selected) P.hero else P.canvasAlt,
+                        shape = RoundedCornerShape(12.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -213,7 +229,7 @@ private fun AppRow(
                     color = P.ink,
                     maxLines = 1
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.bodySmall,
@@ -222,29 +238,22 @@ private fun AppRow(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .background(if (selected) P.ink else Color.Transparent, CircleShape)
-                    .then(
-                        if (selected) Modifier else Modifier.background(P.surface, CircleShape)
-                    ),
-                contentAlignment = Alignment.Center
+            Surface(
+                modifier = Modifier.size(24.dp),
+                shape = CircleShape,
+                color = if (selected) P.hero else Color.Transparent,
+                border = if (selected) null else BorderStroke(1.5.dp, P.line),
+                tonalElevation = 0.dp
             ) {
                 if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
-                        tint = P.accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.size(24.dp),
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, P.line)
-                    ) {}
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = P.accent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }

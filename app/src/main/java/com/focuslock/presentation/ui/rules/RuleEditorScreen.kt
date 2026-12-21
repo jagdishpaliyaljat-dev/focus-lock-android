@@ -1,14 +1,14 @@
 package com.focuslock.presentation.ui.rules
 
-import com.focuslock.presentation.ui.theme.P
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -38,8 +37,6 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,12 +69,9 @@ import com.focuslock.presentation.ui.components.Hairline
 import com.focuslock.presentation.ui.components.Notice
 import com.focuslock.presentation.ui.components.NoticeTone
 import com.focuslock.presentation.ui.components.SectionHeading
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.RuleEditorViewModel
-import kotlin.math.roundToInt
 
 @Composable
 fun RuleEditorScreen(
@@ -148,7 +142,7 @@ fun RuleEditorScreen(
             ) {
                 SectionHeading(title = "The place", index = "01")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
+                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     FocusTextField(
                         value = state.name,
                         onValueChange = viewModel::updateName,
@@ -163,13 +157,16 @@ fun RuleEditorScreen(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .background(if (hasLocation) P.accentSoft else P.line, RoundedCornerShape(13.dp)),
+                                .background(
+                                    color = if (hasLocation) P.accentSoft else P.canvasAlt,
+                                    shape = RoundedCornerShape(12.dp)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LocationOn,
                                 contentDescription = null,
-                                tint = P.ink,
+                                tint = if (hasLocation) P.accentDeep else P.muted,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -184,9 +181,9 @@ fun RuleEditorScreen(
                                 text = if (hasLocation) {
                                     "${"%.5f".format(state.latitude.toDoubleOrNull() ?: 0.0)}, ${"%.5f".format(state.longitude.toDoubleOrNull() ?: 0.0)}"
                                 } else {
-                                    "Pick a point on the map to begin."
+                                    "Pick a point on the map."
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = P.muted
                             )
                         }
@@ -199,7 +196,8 @@ fun RuleEditorScreen(
                                     state.radiusMeters.toIntOrNull() ?: 10
                                 )
                             },
-                            icon = Icons.Rounded.Map
+                            icon = Icons.Rounded.Map,
+                            dark = !hasLocation
                         )
                     }
                     Spacer(Modifier.height(16.dp))
@@ -217,7 +215,7 @@ fun RuleEditorScreen(
                         )
                         Text(
                             text = "${state.radiusMeters} m",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.tabular(),
                             color = P.ink,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -237,16 +235,16 @@ fun RuleEditorScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Choose radius as needed (10m minimum). Smaller radius is stricter; GPS accuracy can vary by signal/device.",
+                        text = "Minimum 10m. Smaller radius is stricter; GPS accuracy varies by signal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = P.muted
                     )
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(24.dp))
                 SectionHeading(title = "What to block", index = "02")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
+                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -254,13 +252,13 @@ fun RuleEditorScreen(
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .background(P.accentSoft, RoundedCornerShape(13.dp)),
+                                .background(P.accentSoft, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Apps,
                                 contentDescription = null,
-                                tint = P.ink,
+                                tint = P.accentDeep,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -277,7 +275,7 @@ fun RuleEditorScreen(
                                 } else {
                                     "${state.blockedApps.size} selected"
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = P.muted
                             )
                         }
@@ -322,14 +320,14 @@ fun RuleEditorScreen(
                             viewModel.updateDomains(it)
                         },
                         placeholder = "youtube.com, reddit.com",
-                        supportingText = "Separate multiple sites with commas."
+                        supportingText = "Separate multiple domains with commas."
                     )
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(24.dp))
                 SectionHeading(title = "When it applies", index = "03")
                 Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 26.dp, contentPadding = 18.dp) {
+                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -384,24 +382,17 @@ fun RuleEditorScreen(
                                 }
                             }
                             Spacer(Modifier.height(18.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Window",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = P.muted
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "${formatMinutes(state.startMinute)} — ${formatMinutes(state.endMinute)}",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = P.ink
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "Window",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = P.muted
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "${formatMinutes(state.startMinute)} — ${formatMinutes(state.endMinute)}",
+                                style = MaterialTheme.typography.headlineSmall.tabular(),
+                                color = P.ink
+                            )
                             Spacer(Modifier.height(12.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(
@@ -416,31 +407,26 @@ fun RuleEditorScreen(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "Quick presets keep things simple. Custom hours are coming next.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = P.muted
-                            )
                         }
                     }
 
                     if (!state.scheduleEnabled) {
                         Spacer(Modifier.height(14.dp))
                         Notice(
-                            text = "This rule stays active every day, for as long as you're inside the radius.",
+                            text = "Active every day for as long as you're inside the radius.",
                             tone = NoticeTone.Warm
                         )
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
                 Surface(
                     onClick = { showAdvanced = !showAdvanced },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
                     color = P.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, P.line)
+                    border = BorderStroke(1.dp, P.line),
+                    tonalElevation = 0.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -475,9 +461,7 @@ fun RuleEditorScreen(
                                         value = state.latitude,
                                         onValueChange = viewModel::updateLatitude,
                                         label = "Latitude",
-                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                            keyboardType = KeyboardType.Decimal
-                                        )
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                                     )
                                 }
                                 Box(modifier = Modifier.weight(1f)) {
@@ -485,9 +469,7 @@ fun RuleEditorScreen(
                                         value = state.longitude,
                                         onValueChange = viewModel::updateLongitude,
                                         label = "Longitude",
-                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                            keyboardType = KeyboardType.Decimal
-                                        )
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                                     )
                                 }
                             }
@@ -510,7 +492,7 @@ fun RuleEditorScreen(
                                 placeholder = "com.instagram.android, com.zhiliaoapp.musically",
                                 singleLine = false,
                                 minLines = 2,
-                                supportingText = "Advanced. Typing here replaces the app picker selection."
+                                supportingText = "Advanced. Replaces the app picker selection."
                             )
                         }
                     }
@@ -522,18 +504,15 @@ fun RuleEditorScreen(
                 }
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = P.canvas,
-                tonalElevation = 0.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(P.canvas)
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                ) {
+                Hairline()
+                Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                     FocusButton(
                         text = if (state.isSaving) "Saving…" else "Save this rule",
                         onClick = viewModel::save,
@@ -556,8 +535,9 @@ private fun DayChip(
         onClick = onClick,
         modifier = modifier.height(40.dp),
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) P.ink else P.surface,
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, P.line)
+        color = if (selected) P.hero else P.surface,
+        border = BorderStroke(1.dp, if (selected) P.heroLine else P.line),
+        tonalElevation = 0.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(

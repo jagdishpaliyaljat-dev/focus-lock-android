@@ -24,10 +24,12 @@ data class FocusColors(
     val warnSoft: Color,
     val isDark: Boolean
 ) {
-    /** Fixed brand dark/light used for hero surfaces that stay dark in both modes. */
-    val hero: Color get() = Color(0xFF171812)
-    val onHero: Color get() = Color(0xFFF2EFE6)
-    val heroMuted: Color get() = Color(0xFFB8B6AA)
+    /** Fixed editorial dark/light tokens for hero surfaces that stay dark in both modes. */
+    val hero: Color get() = HeroInk
+    val heroSurface: Color get() = HeroSurface
+    val heroLine: Color get() = HeroLine
+    val onHero: Color get() = OnHero
+    val heroMuted: Color get() = HeroMuted
 }
 
 val LightFocusColors = FocusColors(
@@ -52,29 +54,29 @@ val LightFocusColors = FocusColors(
 )
 
 val DarkFocusColors = FocusColors(
-    canvas = Color(0xFF121311),
-    canvasAlt = Color(0xFF1A1B18),
-    surface = Color(0xFF1C1D19),
-    surfaceBright = Color(0xFF242522),
-    ink = Color(0xFFF2EFE6),
-    inkSoft = Color(0xFFD8D5C9),
-    muted = Color(0xFFA7A69A),
-    mutedLight = Color(0xFF7F7E74),
-    line = Color(0xFF333430),
-    lineSoft = Color(0xFF2A2B27),
-    accent = Color(0xFFCCF36B),
-    accentSoft = Color(0xFF2A3320),
-    accentDeep = Color(0xFFD8F28A),
-    danger = Color(0xFFE07A62),
-    dangerSoft = Color(0xFF3A2521),
-    warn = Color(0xFFE0B15A),
-    warnSoft = Color(0xFF332A18),
+    canvas = Color(0xFF0E0F0C),
+    canvasAlt = Color(0xFF161713),
+    surface = Color(0xFF191B16),
+    surfaceBright = Color(0xFF23251F),
+    ink = Color(0xFFF3F0E7),
+    inkSoft = Color(0xFFD6D3C7),
+    muted = Color(0xFF9F9E92),
+    mutedLight = Color(0xFF727166),
+    line = Color(0xFF2B2D25),
+    lineSoft = Color(0xFF21231C),
+    accent = Volt,
+    accentSoft = Color(0xFF263119),
+    accentDeep = Color(0xFFD8F582),
+    danger = Color(0xFFE47B63),
+    dangerSoft = Color(0xFF39221D),
+    warn = Color(0xFFE3B45C),
+    warnSoft = Color(0xFF332917),
     isDark = true
 )
 
 val LocalFocusColors = staticCompositionLocalOf { LightFocusColors }
 
-/** Convenient access from composables. */
+/** Convenient composable accessor for the active FocusLock palette. */
 object P {
     val canvas: Color @Composable get() = LocalFocusColors.current.canvas
     val canvasAlt: Color @Composable get() = LocalFocusColors.current.canvasAlt
@@ -95,6 +97,8 @@ object P {
     val warnSoft: Color @Composable get() = LocalFocusColors.current.warnSoft
     val isDark: Boolean @Composable get() = LocalFocusColors.current.isDark
     val hero: Color @Composable get() = LocalFocusColors.current.hero
+    val heroSurface: Color @Composable get() = LocalFocusColors.current.heroSurface
+    val heroLine: Color @Composable get() = LocalFocusColors.current.heroLine
     val onHero: Color @Composable get() = LocalFocusColors.current.onHero
     val heroMuted: Color @Composable get() = LocalFocusColors.current.heroMuted
 }

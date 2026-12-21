@@ -1,17 +1,15 @@
 package com.focuslock.presentation.ui.components
 
-import com.focuslock.presentation.ui.theme.P
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -26,12 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.focuslock.presentation.ui.theme.P.ink
+import com.focuslock.presentation.ui.theme.P
 
 data class FocusNavItem(
     val route: String,
@@ -50,19 +49,20 @@ fun FocusBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(28.dp),
             color = P.hero,
-            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, P.heroLine),
+            shadowElevation = 14.dp,
             tonalElevation = 0.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(5.dp)
+                    .padding(6.dp)
                     .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -87,27 +87,33 @@ private fun BottomBarItem(
     modifier: Modifier = Modifier
 ) {
     val contentColor by animateColorAsState(
-        targetValue = if (selected) P.hero else P.onHero.copy(alpha = 0.58f),
+        targetValue = if (selected) P.hero else P.onHero.copy(alpha = 0.56f),
         animationSpec = tween(180),
         label = "navContent"
     )
     val containerColor by animateColorAsState(
-        targetValue = if (selected) P.accent else P.hero,
+        targetValue = if (selected) P.accent else Color.Transparent,
         animationSpec = tween(180),
         label = "navContainer"
     )
+    val iconSize by animateDpAsState(
+        targetValue = if (selected) 20.dp else 19.dp,
+        animationSpec = tween(160),
+        label = "navIconSize"
+    )
 
-    Box(
+    Surface(
         modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(containerColor)
+            .height(52.dp)
+            .clip(RoundedCornerShape(22.dp))
             .selectable(
                 selected = selected,
                 onClick = onClick,
                 role = Role.Tab
             ),
-        contentAlignment = Alignment.Center
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        tonalElevation = 0.dp
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -117,11 +123,14 @@ private fun BottomBarItem(
                 imageVector = if (selected) item.selectedIcon else item.icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(iconSize)
             )
             Text(
                 text = item.label,
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.3.sp
+                ),
                 color = contentColor,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier.padding(top = 3.dp)

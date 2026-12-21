@@ -19,7 +19,7 @@ val InterFontFamily = FontFamily(
     Font(R.font.inter_variable, FontWeight.ExtraBold)
 )
 
-/** Editorial display face used only for large moments and numbers. */
+/** Editorial display face reserved for headlines, quiet statements, and hero metrics. */
 val InstrumentSerifFamily = FontFamily(
     Font(R.font.instrument_serif_regular, FontWeight.Normal, FontStyle.Normal),
     Font(R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)
@@ -29,6 +29,9 @@ private val editorialLineHeight = LineHeightStyle(
     alignment = LineHeightStyle.Alignment.Center,
     trim = LineHeightStyle.Trim.None
 )
+
+/** Apply tabular numerals for timers, streaks, counters, and metrics so digits never jitter. */
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 val FocusLockTypography = Typography(
     displayLarge = TextStyle(
@@ -50,46 +53,46 @@ val FocusLockTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = InstrumentSerifFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 42.sp,
-        lineHeight = 43.sp,
-        letterSpacing = (-0.8).sp,
+        fontSize = 40.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.7).sp,
         lineHeightStyle = editorialLineHeight
     ),
     headlineLarge = TextStyle(
         fontFamily = InstrumentSerifFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 36.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.6).sp,
+        fontSize = 34.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.5).sp,
         lineHeightStyle = editorialLineHeight
     ),
     headlineMedium = TextStyle(
         fontFamily = InstrumentSerifFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 30.sp,
-        lineHeight = 33.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 28.sp,
+        lineHeight = 31.sp,
+        letterSpacing = (-0.35).sp,
         lineHeightStyle = editorialLineHeight
     ),
     headlineSmall = TextStyle(
         fontFamily = InstrumentSerifFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 25.sp,
-        lineHeight = 28.sp,
+        fontSize = 24.sp,
+        lineHeight = 27.sp,
         letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 27.sp,
+        fontSize = 19.sp,
+        lineHeight = 25.sp,
         letterSpacing = (-0.25).sp
     ),
     titleMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 23.sp,
+        fontSize = 15.5.sp,
+        lineHeight = 22.sp,
         letterSpacing = (-0.1).sp
     ),
     titleSmall = TextStyle(
@@ -101,26 +104,26 @@ val FocusLockTypography = Typography(
     bodyLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 25.sp,
+        fontSize = 15.5.sp,
+        lineHeight = 23.sp,
         letterSpacing = (-0.1).sp
     ),
     bodyMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 22.sp
+        lineHeight = 21.sp
     ),
     bodySmall = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp
+        fontSize = 12.5.sp,
+        lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.5.sp,
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
@@ -135,6 +138,6 @@ val FocusLockTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 10.sp,
         lineHeight = 14.sp,
-        letterSpacing = 1.3.sp
+        letterSpacing = 1.25.sp
     )
 )

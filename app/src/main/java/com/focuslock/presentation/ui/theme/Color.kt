@@ -3,37 +3,44 @@ package com.focuslock.presentation.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * "Quiet Paper" palette.
+ * "Quiet Paper" editorial palette.
  *
- * The app is intentionally built around a warm paper canvas instead of the
- * usual blue-black glass dashboard. Ink gives weight, volt gives focus, and
- * everything else stays quiet enough for the content to lead.
+ * Built on a warm bone-paper canvas with obsidian ink for structure,
+ * muted stone for quiet hierarchy, and restrained electric volt reserved
+ * strictly for active focus states and primary focal moments.
  */
-val Bone = Color(0xFFF2EFE6)
-val BoneDeep = Color(0xFFE9E4D7)
-val Paper = Color(0xFFFAF8F2)
+val Bone = Color(0xFFF3F0E7)
+val BoneDeep = Color(0xFFEAE5D8)
+val Paper = Color(0xFFFCFBF7)
 val PaperBright = Color(0xFFFFFFFF)
-val Ink = Color(0xFF171812)
-val InkSoft = Color(0xFF45463C)
-val Muted = Color(0xFF858477)
-val MutedLight = Color(0xFFA6A496)
-val Line = Color(0xFFDCD7C9)
-val LineSoft = Color(0xFFEAE6DC)
+val Ink = Color(0xFF141510)
+val InkSoft = Color(0xFF3E4036)
+val Muted = Color(0xFF767568)
+val MutedLight = Color(0xFF9F9D8F)
+val Line = Color(0xFFDDD8CA)
+val LineSoft = Color(0xFFECE8DE)
 
-val Volt = Color(0xFFCCF36B)
-val VoltSoft = Color(0xFFEAF9C4)
-val VoltDeep = Color(0xFF536B1D)
+val Volt = Color(0xFFC8F25A)
+val VoltSoft = Color(0xFFE9F7C2)
+val VoltDeep = Color(0xFF475E15)
 
-val Moss = Color(0xFF334126)
-val Clay = Color(0xFFB24A2E)
-val ClaySoft = Color(0xFFF4DDD4)
-val Amber = Color(0xFFAD7420)
-val AmberSoft = Color(0xFFF7EAD0)
+val Moss = Color(0xFF2B3820)
+val Clay = Color(0xFFB34429)
+val ClaySoft = Color(0xFFF6DFD8)
+val Amber = Color(0xFFA66B1A)
+val AmberSoft = Color(0xFFF8ECD4)
+
+// Fixed hero surfaces that remain grounded and dramatic in both light & dark mode.
+val HeroInk = Color(0xFF141510)
+val HeroSurface = Color(0xFF1E2019)
+val HeroLine = Color(0xFF2E3026)
+val OnHero = Color(0xFFF3F0E7)
+val HeroMuted = Color(0xFFAEAFA2)
 
 // Legacy aliases kept for service-side references and previews.
 val Navy950 = Ink
-val Navy900 = Color(0xFF1F2019)
-val Navy800 = Color(0xFF2A2B23)
+val Navy900 = HeroSurface
+val Navy800 = HeroLine
 val Navy700 = Line
 val Navy600 = Muted
 val Emerald300 = VoltSoft

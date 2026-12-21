@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,10 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,6 +68,7 @@ import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusButton
 import com.focuslock.presentation.ui.components.FocusButtonVariant
 import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import kotlinx.coroutines.delay
 
 private data class Motivation(val quote: String, val author: String)
@@ -88,17 +92,17 @@ fun LockScreen(
 ) {
     val infinite = rememberInfiniteTransition(label = "lockAmbient")
     val pulse by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
+        initialValue = 0.94f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = EaseInOutSine),
+            animation = tween(2400, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse"
     )
     val glowAlpha by infinite.animateFloat(
-        initialValue = 0.10f,
-        targetValue = 0.22f,
+        initialValue = 0.08f,
+        targetValue = 0.19f,
         animationSpec = infiniteRepeatable(
             animation = tween(2600, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse
@@ -109,7 +113,7 @@ fun LockScreen(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(9000, easing = FastOutSlowInEasing),
+            animation = tween(9500, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ringSweep"
@@ -118,12 +122,12 @@ fun LockScreen(
     var appeared by remember { mutableStateOf(false) }
     val contentAlpha by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(700),
+        animationSpec = tween(600),
         label = "contentAlpha"
     )
     val contentScale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.96f,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        targetValue = if (appeared) 1f else 0.97f,
+        animationSpec = tween(600, easing = FastOutSlowInEasing),
         label = "contentScale"
     )
     LaunchedEffect(Unit) { appeared = true }
@@ -131,7 +135,7 @@ fun LockScreen(
     var quoteIndex by remember { mutableIntStateOf((streakDays + nextUnlock.length) % motivations.size) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(5000)
+            delay(5200)
             quoteIndex = (quoteIndex + 1) % motivations.size
         }
     }
@@ -139,65 +143,45 @@ fun LockScreen(
     val bg = P.hero
     val accent = P.accent
     val onDark = P.onHero
-    val onDarkMuted = P.onHero.copy(alpha = 0.66f)
+    val onDarkMuted = P.heroMuted
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(bg)
     ) {
-        // Ambient animated background
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width * 0.5f, size.height * 0.23f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(accent.copy(alpha = glowAlpha), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.24f),
-                    radius = size.width * (0.72f * pulse)
+                    center = center,
+                    radius = size.width * (0.7f * pulse)
                 ),
-                radius = size.width * (0.72f * pulse),
-                center = Offset(size.width * 0.5f, size.height * 0.24f)
+                radius = size.width * (0.7f * pulse),
+                center = center
             )
+            val arcRadius = size.width * 0.32f
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(onDark.copy(alpha = 0.05f), Color.Transparent),
-                    center = Offset(size.width * 0.15f, size.height * 0.85f),
-                    radius = size.width * 0.55f
-                ),
-                radius = size.width * 0.55f,
-                center = Offset(size.width * 0.15f, size.height * 0.85f)
-            )
-            // Slow rotating arc
-            val arcRadius = size.width * 0.34f
-            val center = Offset(size.width * 0.5f, size.height * 0.24f)
-            drawCircle(
-                color = onDark.copy(alpha = 0.08f),
+                color = onDark.copy(alpha = 0.07f),
                 radius = arcRadius,
                 center = center,
                 style = Stroke(width = 1.dp.toPx())
             )
             drawCircle(
                 color = onDark.copy(alpha = 0.04f),
-                radius = arcRadius * 1.45f,
+                radius = arcRadius * 1.48f,
                 center = center,
                 style = Stroke(width = 1.dp.toPx())
             )
             drawArc(
                 color = accent.copy(alpha = 0.55f),
                 startAngle = ringSweep - 90f,
-                sweepAngle = 84f,
+                sweepAngle = 80f,
                 useCenter = false,
                 topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
-                size = androidx.compose.ui.geometry.Size(arcRadius * 2, arcRadius * 2),
+                size = Size(arcRadius * 2, arcRadius * 2),
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = onDark.copy(alpha = 0.12f),
-                startAngle = ringSweep + 130f,
-                sweepAngle = 42f,
-                useCenter = false,
-                topLeft = Offset(center.x - arcRadius * 1.45f, center.y - arcRadius * 1.45f),
-                size = androidx.compose.ui.geometry.Size(arcRadius * 2.9f, arcRadius * 2.9f),
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
@@ -213,20 +197,18 @@ fun LockScreen(
                 .scale(contentScale),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Eyebrow("Focus Lock", color = onDark.copy(alpha = 0.45f))
+            Eyebrow("Focus Lock", color = onDarkMuted)
 
             Spacer(Modifier.height(28.dp))
-
-            // Animated lock emblem
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size((112 * pulse).dp)
+                        .size((110 * pulse).dp)
                         .background(accent.copy(alpha = 0.10f), CircleShape)
                 )
                 Box(
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(84.dp)
                         .background(accent, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -234,29 +216,28 @@ fun LockScreen(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = P.hero,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
-
+            Spacer(Modifier.height(24.dp))
             Text(
                 text = "THIS APP IS LOCKED",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
                 color = accent
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Not\nright now.",
                 style = MaterialTheme.typography.displayLarge.copy(
-                    fontSize = 58.sp,
-                    lineHeight = 56.sp
+                    fontSize = 56.sp,
+                    lineHeight = 54.sp
                 ),
                 color = onDark,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = reason,
                 style = MaterialTheme.typography.bodyLarge,
@@ -266,13 +247,11 @@ fun LockScreen(
             )
 
             Spacer(Modifier.height(24.dp))
-
-            // Quote card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = onDark.copy(alpha = 0.06f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, onDark.copy(alpha = 0.10f))
+                color = P.heroSurface,
+                border = BorderStroke(1.dp, P.heroLine)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -283,18 +262,14 @@ fun LockScreen(
                                 .background(accent, RoundedCornerShape(999.dp))
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "MOTIVATION",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-                            color = onDark.copy(alpha = 0.45f)
-                        )
+                        Eyebrow("Motivation", color = onDarkMuted)
                     }
                     Spacer(Modifier.height(14.dp))
                     AnimatedContent(
                         targetState = quoteIndex,
                         transitionSpec = {
-                            (fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }) togetherWith
-                                (fadeOut(tween(250)) + slideOutVertically(tween(250)) { -it / 4 })
+                            (fadeIn(tween(420)) + slideInVertically(tween(420)) { it / 4 }) togetherWith
+                                (fadeOut(tween(240)) + slideOutVertically(tween(240)) { -it / 4 })
                         },
                         label = "quote"
                     ) { index ->
@@ -304,9 +279,9 @@ fun LockScreen(
                                 text = "“${item.quote}”",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontStyle = FontStyle.Italic,
-                                    lineHeight = 30.sp
+                                    lineHeight = 29.sp
                                 ),
-                                color = onDark.copy(alpha = 0.92f)
+                                color = onDark.copy(alpha = 0.94f)
                             )
                             Spacer(Modifier.height(10.dp))
                             Text(
@@ -319,9 +294,7 @@ fun LockScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // Stats row
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -341,21 +314,19 @@ fun LockScreen(
                 )
             }
 
-            Spacer(Modifier.height(24.dp))
-
+            Spacer(Modifier.height(22.dp))
             Text(
                 text = "Take a breath. Your focus is worth protecting.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = onDark.copy(alpha = 0.52f),
+                color = onDarkMuted,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(Modifier.height(20.dp))
-
+            Spacer(Modifier.height(18.dp))
             FocusButton(
                 text = "Go back to focus",
                 onClick = onGoBack,
-                variant = FocusButtonVariant.Secondary,
+                variant = FocusButtonVariant.Accent,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(4.dp))
@@ -363,7 +334,7 @@ fun LockScreen(
                 Text(
                     text = "Emergency unlock",
                     style = MaterialTheme.typography.labelLarge,
-                    color = P.danger.copy(alpha = 0.9f)
+                    color = Color(0xFFE47B63)
                 )
             }
         }
@@ -376,21 +347,16 @@ private fun LockStatCard(
     value: String,
     suffix: String,
     modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    icon: ImageVector? = null
 ) {
-    val onDark = P.onHero
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
-        color = onDark.copy(alpha = 0.05f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, onDark.copy(alpha = 0.08f))
+        color = P.heroSurface,
+        border = BorderStroke(1.dp, P.heroLine)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                color = onDark.copy(alpha = 0.42f)
-            )
+            Eyebrow(label, color = P.heroMuted)
             Spacer(Modifier.height(8.dp))
             if (icon != null && suffix.isEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -403,8 +369,8 @@ private fun LockStatCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = value,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = onDark,
+                        style = MaterialTheme.typography.titleMedium.tabular(),
+                        color = P.onHero,
                         maxLines = 1
                     )
                 }
@@ -412,14 +378,14 @@ private fun LockStatCard(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = value,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.tabular(),
                         color = P.accent
                     )
                     if (suffix.isNotBlank()) {
                         Text(
                             text = " $suffix",
                             style = MaterialTheme.typography.bodySmall,
-                            color = onDark.copy(alpha = 0.5f),
+                            color = P.heroMuted,
                             modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }

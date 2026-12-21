@@ -1,6 +1,5 @@
 package com.focuslock.presentation.ui
 
-import com.focuslock.presentation.ui.theme.P
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,16 +7,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,9 +30,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.presentation.ui.components.BrandMark
@@ -42,9 +46,7 @@ import com.focuslock.presentation.ui.lockscreen.LockScreen
 import com.focuslock.presentation.ui.navigation.MainNavHost
 import com.focuslock.presentation.ui.onboarding.OnboardingScreen
 import com.focuslock.presentation.ui.theme.FocusLockTheme
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.accent
+import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.viewmodel.OnboardingViewModel
 import com.focuslock.service.BlockingForegroundService
 import dagger.hilt.android.AndroidEntryPoint
@@ -98,27 +100,58 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun FocusSplash() {
-    val alpha by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(500),
-        label = "splash"
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+
+    val progress by animateFloatAsState(
+        targetValue = if (shown) 0.78f else 0.12f,
+        animationSpec = tween(550),
+        label = "splashProgress"
     )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(420),
+        label = "splashAlpha"
+    )
+
     FocusBackground {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(24.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             BrandMark()
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .alpha(contentAlpha),
                 verticalArrangement = Arrangement.Center
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(P.hero)
+                        .border(1.dp, P.heroLine, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "fl",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 34.sp,
+                            lineHeight = 34.sp
+                        ),
+                        color = P.accent,
+                        letterSpacing = (-1.4).sp
+                    )
+                }
+                Spacer(Modifier.height(28.dp))
                 Text(
                     text = "A quieter\nphone.",
                     style = MaterialTheme.typography.displayMedium,
@@ -132,9 +165,10 @@ private fun FocusSplash() {
                     color = P.muted
                 )
             }
+
             Column(modifier = Modifier.fillMaxWidth()) {
-                ProgressTrack(progress = alpha * 0.72f, fillColor = P.ink)
-                Spacer(Modifier.height(14.dp))
+                ProgressTrack(progress = progress, fillColor = P.ink)
+                Spacer(Modifier.height(12.dp))
                 Eyebrow("Preparing your focus space")
             }
         }

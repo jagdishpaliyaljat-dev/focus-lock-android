@@ -1,6 +1,5 @@
 package com.focuslock.presentation.ui.components
 
-import com.focuslock.presentation.ui.theme.P
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -11,13 +10,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.surface
+import com.focuslock.presentation.ui.theme.P
 
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 24.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -28,18 +26,20 @@ fun GlassCard(
             modifier = modifier,
             shape = shape,
             color = P.surface,
-            border = BorderStroke(1.dp, P.line)
+            border = BorderStroke(1.dp, P.line),
+            tonalElevation = 0.dp
         ) {
-            Box(modifier = Modifier.padding(20.dp), content = content)
+            Box(modifier = Modifier.padding(18.dp), content = content)
         }
     } else {
         Surface(
             modifier = modifier,
             shape = shape,
             color = P.surface,
-            border = BorderStroke(1.dp, P.line)
+            border = BorderStroke(1.dp, P.line),
+            tonalElevation = 0.dp
         ) {
-            Box(modifier = Modifier.padding(20.dp), content = content)
+            Box(modifier = Modifier.padding(18.dp), content = content)
         }
     }
 }

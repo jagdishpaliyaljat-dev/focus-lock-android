@@ -1,14 +1,15 @@
 package com.focuslock.presentation.ui.rules
 
-import com.focuslock.presentation.ui.theme.P
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,32 +22,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -57,9 +51,10 @@ import com.focuslock.presentation.ui.components.CircleIconButton
 import com.focuslock.presentation.ui.components.CompactButton
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusButton
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.accent
+import com.focuslock.presentation.ui.components.FocusChip
+import com.focuslock.presentation.ui.components.Hairline
+import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import org.osmdroid.config.Configuration
@@ -190,7 +185,8 @@ fun MapPickerScreen(
             CompactButton(
                 text = if (locating) "Locating…" else "My location",
                 onClick = { moveToCurrentLocation() },
-                icon = Icons.Rounded.MyLocation
+                icon = Icons.Rounded.MyLocation,
+                dark = true
             )
         }
 
@@ -199,11 +195,14 @@ fun MapPickerScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(28.dp),
-                color = P.surface
+                shape = RoundedCornerShape(26.dp),
+                color = P.surface,
+                border = BorderStroke(1.dp, P.line),
+                tonalElevation = 0.dp
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AndroidView(
@@ -211,86 +210,95 @@ fun MapPickerScreen(
                         update = { controller.update(lat, lng, radius) },
                         modifier = Modifier.fillMaxSize()
                     )
-                    Text(
-                        text = "Tap the map to place the pin",
-                        color = P.ink,
-                        style = MaterialTheme.typography.bodySmall,
+                    Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(14.dp)
-                            .background(P.surface.copy(alpha = 0.94f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                            .padding(14.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = P.hero.copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, P.heroLine)
+                    ) {
+                        Text(
+                            text = "Tap the map to move the pin",
+                            color = P.onHero,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 16.dp, bottom = 12.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = P.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            tonalElevation = 0.dp
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Radius",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = P.muted,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "$radius m",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = P.ink,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(10, 25, 50, 100, 200, 500).forEach { option ->
-                    com.focuslock.presentation.ui.components.FocusChip(
-                        text = "${option}m",
-                        selected = radius == option,
-                        onClick = {
-                            radius = option
-                            controller.update(lat, lng, option)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Hairline()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Radius",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = P.ink
+                            )
+                            Text(
+                                text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
+                                color = P.muted,
+                                style = MaterialTheme.typography.bodySmall.tabular()
+                            )
                         }
+                        Text(
+                            text = "$radius m",
+                            style = MaterialTheme.typography.headlineSmall.tabular(),
+                            color = P.ink,
+                            fontWeight = FontWeight.Normal
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                            FocusChip(
+                                text = "${option}m",
+                                selected = radius == option,
+                                onClick = {
+                                    radius = option
+                                    controller.update(lat, lng, option)
+                                }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    FocusButton(
+                        text = "Use this location",
+                        onClick = { onDone(lat, lng, radius) }
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "© OpenStreetMap contributors",
+                        color = P.mutedLight,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                            .padding(vertical = 4.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "10m is strictest. Bigger radius is easier to trigger but less precise. GPS accuracy can vary by device/signal.",
-                color = P.muted,
-                style = MaterialTheme.typography.bodySmall
-            )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
-            color = P.muted,
-            style = MaterialTheme.typography.bodySmall
-        )
-        Spacer(Modifier.height(12.dp))
-        FocusButton(
-            text = "Use this location",
-            onClick = { onDone(lat, lng, radius) }
-        )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "© OpenStreetMap contributors",
-                color = P.muted.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .clickable { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
-                    .padding(vertical = 6.dp)
-            )
         }
     }
 }
+
 private class OsmMapController(
     context: Context,
     initialLat: Double,
@@ -315,8 +323,8 @@ private class OsmMapController(
         }
 
         radiusPolygon = Polygon(mapView).apply {
-            fillPaint.color = 0x33CCF36B
-            outlinePaint.color = 0xFFCCF36B.toInt()
+            fillPaint.color = 0x33C8F25A
+            outlinePaint.color = 0xFFC8F25A.toInt()
             outlinePaint.strokeWidth = 4f
             setPoints(circlePoints(center, radiusMeters))
         }

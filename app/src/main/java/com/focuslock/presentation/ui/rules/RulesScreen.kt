@@ -1,7 +1,8 @@
 package com.focuslock.presentation.ui.rules
 
-import com.focuslock.presentation.ui.theme.P
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -53,16 +55,8 @@ import com.focuslock.presentation.ui.components.FocusToggle
 import com.focuslock.presentation.ui.components.Hairline
 import com.focuslock.presentation.ui.components.MetaRow
 import com.focuslock.presentation.ui.components.ScreenHeader
-import com.focuslock.presentation.ui.theme.P.canvasAlt
-import com.focuslock.presentation.ui.theme.P.danger
-import com.focuslock.presentation.ui.theme.P.dangerSoft
-import com.focuslock.presentation.ui.theme.P.ink
-import com.focuslock.presentation.ui.theme.P.line
-import com.focuslock.presentation.ui.theme.P.lineSoft
-import com.focuslock.presentation.ui.theme.P.muted
-import com.focuslock.presentation.ui.theme.P.surface
-import com.focuslock.presentation.ui.theme.P.accent
-import com.focuslock.presentation.ui.theme.P.accentSoft
+import com.focuslock.presentation.ui.theme.P
+import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.RulesViewModel
 
 @Composable
@@ -85,7 +79,7 @@ fun RulesScreen(
             ) {
                 Spacer(Modifier.height(14.dp))
                 BrandMark()
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(28.dp))
                 ScreenHeader(
                     eyebrow = "Automations",
                     title = "Your places.",
@@ -95,13 +89,13 @@ fun RulesScreen(
                             icon = Icons.Rounded.Add,
                             contentDescription = "New rule",
                             onClick = onAddRule,
-                            container = P.ink,
+                            container = P.hero,
                             content = P.accent,
                             border = false
                         )
                     }
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
             }
 
             when {
@@ -124,7 +118,7 @@ fun RulesScreen(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        FocusCard(contentPadding = 20.dp) {
+                        FocusCard(cornerRadius = 26.dp, contentPadding = 24.dp) {
                             EmptyState(
                                 icon = Icons.Rounded.Place,
                                 title = "A quiet place\nto begin.",
@@ -143,16 +137,33 @@ fun RulesScreen(
                 }
                 else -> {
                     val activeCount = state.rules.count { it.isEnabled && it.schedule.isActiveNow() }
-                    Text(
-                        text = "${state.rules.size} ${if (state.rules.size == 1) "RULE" else "RULES"}  ·  $activeCount ACTIVE NOW",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                        color = P.muted,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${state.rules.size} ${if (state.rules.size == 1) "RULE" else "RULES"}",
+                            style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 1.2.sp),
+                            color = P.muted
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .background(P.mutedLight, CircleShape)
+                        )
+                        Text(
+                            text = "$activeCount ACTIVE NOW",
+                            style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 1.2.sp),
+                            color = if (activeCount > 0) P.accentDeep else P.muted
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(state.rules, key = { it.id }) { rule ->
@@ -174,7 +185,7 @@ fun RulesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             containerColor = P.surface,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             icon = {
                 Box(
                     modifier = Modifier
@@ -231,7 +242,7 @@ private fun RuleCard(
     val activeNow = rule.isEnabled && rule.schedule.isActiveNow()
     val statusText = when {
         !rule.isEnabled -> "Paused"
-        activeNow -> "Active now"
+        activeNow -> "Active"
         else -> "Scheduled"
     }
     val statusContainer = when {
@@ -239,12 +250,16 @@ private fun RuleCard(
         activeNow -> P.accent
         else -> P.accentSoft
     }
-    val statusContent = if (!rule.isEnabled) P.muted else P.ink
+    val statusContent = when {
+        !rule.isEnabled -> P.muted
+        activeNow -> P.hero
+        else -> P.accentDeep
+    }
 
     FocusCard(
         container = if (rule.isEnabled) P.surface else P.canvasAlt,
         borderColor = if (rule.isEnabled) P.line else P.lineSoft,
-        cornerRadius = 26.dp,
+        cornerRadius = 24.dp,
         contentPadding = 18.dp
     ) {
         Row(
@@ -254,41 +269,51 @@ private fun RuleCard(
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .background(if (rule.isEnabled) P.ink else P.line, RoundedCornerShape(14.dp)),
+                    .background(
+                        color = if (rule.isEnabled) P.hero else P.line,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (rule.isEnabled) P.heroLine else Color.Transparent,
+                        shape = RoundedCornerShape(12.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Place,
                     contentDescription = null,
                     tint = if (rule.isEnabled) P.accent else P.muted,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(Modifier.size(12.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = rule.name,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = if (rule.isEnabled) P.ink else P.muted,
                     maxLines = 1
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = rule.schedule.getDisplayString(),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = P.muted,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.size(8.dp))
+            Spacer(Modifier.width(8.dp))
             FocusToggle(
                 checked = rule.isEnabled,
                 onCheckedChange = onToggle
             )
         }
+
         Spacer(Modifier.height(14.dp))
         Hairline()
         Spacer(Modifier.height(12.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -303,17 +328,31 @@ private fun RuleCard(
             )
             Surface(
                 shape = CircleShape,
-                color = statusContainer
+                color = statusContainer,
+                border = if (activeNow) null else BorderStroke(0.dp, Color.Transparent)
             ) {
-                Text(
-                    text = statusText.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                    color = statusContent,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (activeNow) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .background(P.hero, CircleShape)
+                        )
+                    }
+                    Text(
+                        text = statusText.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = statusContent
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(14.dp))
+
+        Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
