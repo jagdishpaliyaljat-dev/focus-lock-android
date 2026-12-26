@@ -10,18 +10,21 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.focuslock.R
-import com.focuslock.data.repository.RuleRepository
 import com.focuslock.data.repository.BlockLogRepository
+import com.focuslock.data.repository.RuleRepository
+import com.focuslock.domain.model.BlockLog
+import com.focuslock.domain.model.BlockType
+import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.presentation.ui.MainActivity
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.GeofenceManager
 import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.location.WifiTriggerMonitor
+import com.focuslock.service.security.PendingRuleChangeManager
 import com.focuslock.util.PermissionUtils
-import com.focuslock.domain.model.BlockLog
-import com.focuslock.domain.model.BlockType
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,7 @@ class BlockingForegroundService : Service() {
     @Inject lateinit var geofenceManager: GeofenceManager
     @Inject lateinit var locationStateRefresher: LocationStateRefresher
     @Inject lateinit var blockLogRepository: BlockLogRepository
+    @Inject lateinit var pendingRuleChangeManager: PendingRuleChangeManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var monitorJob: Job? = null
@@ -71,9 +75,6 @@ class BlockingForegroundService : Service() {
             runCatching {
                 startForeground(NOTIFICATION_ID, notification, desiredTypes)
             }.onFailure { t ->
-                // Android 14 can refuse a location-type FGS started from the background
-                // (e.g. BOOT_COMPLETED without background location). Blocking still works
-                // with dataSync; geofences are delivered by Play Services independently.
                 Timber.w(t, "Location FGS type unavailable; falling back to dataSync")
                 runCatching {
                     startForeground(
@@ -90,29 +91,53 @@ class BlockingForegroundService : Service() {
         }
         Timber.d("BlockingForegroundService started")
 
-        // onStartCommand can fire repeatedly (activity recreation, boot + app open).
-        // Keep exactly one monitor loop instead of spawning duplicates.
         monitorJob?.cancel()
         monitorJob = scope.launch {
-            runCatching { geofenceManager.registerRules(ruleRepository.getEnabledRulesSync()) }
-                .onFailure { Timber.e(it, "Failed initial geofence sync") }
-            wifiTriggerMonitor.evaluateWifi()
-            // Recover state immediately if the app restarted while already inside a zone.
-            runCatching { locationStateRefresher.refreshNow(freshFix = true) }
-                .onFailure { Timber.w(it, "Initial location refresh failed") }
+            // Apply any matured 24h pending rule changes immediately on startup.
+            val appliedInit = pendingRuleChangeManager.applyDueChanges()
+            val initialRules = ruleRepository.getEnabledRulesSync()
+            val locationRules = initialRules.filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+            if (locationRules.isNotEmpty()) {
+                runCatching { geofenceManager.registerRules(locationRules) }
+                    .onFailure { Timber.e(it, "Failed initial geofence sync") }
+                wifiTriggerMonitor.evaluateWifi()
+                runCatching { locationStateRefresher.refreshNow(freshFix = true) }
+                    .onFailure { Timber.w(it, "Initial location refresh failed") }
+            }
+            if (appliedInit > 0) {
+                blockingStateStore.refresh()
+            }
 
-            var lastLocationRefresh = 0L
+            var lastLocationRefresh = SystemClock.elapsedRealtime()
+            var lastPendingCheck = 0L
             while (true) {
-                blockingStateStore.refresh() // schedule/location state changes over time
+                val now = SystemClock.elapsedRealtime()
+
+                // Apply any delayed weakening/disable/delete rules whose 24h window matured.
+                if (now - lastPendingCheck >= 60_000L) {
+                    lastPendingCheck = now
+                    val applied = pendingRuleChangeManager.applyDueChanges()
+                    if (applied > 0) {
+                        val refreshed = ruleRepository.getEnabledRulesSync()
+                            .filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+                        runCatching { geofenceManager.registerRules(refreshed) }
+                    }
+                }
+
+                // Single consolidated state refresh aligned to minute boundaries.
+                blockingStateStore.refresh()
                 checkTamper()
 
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastLocationRefresh >= 60_000L) {
+                // Skip periodic location checks completely when no location-based rules exist.
+                if (blockingStateStore.hasEnabledLocationRules() &&
+                    now - lastLocationRefresh >= LOCATION_REFRESH_INTERVAL_MS
+                ) {
                     lastLocationRefresh = now
                     runCatching { locationStateRefresher.refreshNow(freshFix = false) }
                         .onFailure { Timber.w(it, "Periodic location refresh failed") }
                 }
-                delay(30_000L)
+
+                delay(blockingStateStore.msUntilNextMinuteBoundary())
             }
         }
 
@@ -150,8 +175,9 @@ class BlockingForegroundService : Service() {
         val enabledRules = runCatching { ruleRepository.getEnabledRulesSync() }.getOrDefault(emptyList())
         if (enabledRules.isEmpty()) return
 
+        val needsLocation = enabledRules.any { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
         val accessibilityOk = PermissionUtils.isAccessibilityEnabled(this)
-        val hasBackgroundLocation = PermissionUtils.hasBackgroundLocation(this)
+        val hasBackgroundLocation = !needsLocation || PermissionUtils.hasBackgroundLocation(this)
         if (accessibilityOk && hasBackgroundLocation) {
             runCatching {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -160,7 +186,7 @@ class BlockingForegroundService : Service() {
             return
         }
 
-        val now = android.os.SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
         if (now - lastTamperNoticeAt < 10 * 60_000L) return
         lastTamperNoticeAt = now
 
@@ -224,6 +250,7 @@ class BlockingForegroundService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ALERT_NOTIFICATION_ID = 1002
         const val ACTION_STOP = "com.focuslock.action.STOP_PROTECTION"
+        private const val LOCATION_REFRESH_INTERVAL_MS = 120_000L
 
         fun start(context: Context) {
             runCatching {

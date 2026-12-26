@@ -18,7 +18,10 @@ data class Rule(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val weakenedAt: Long? = null,
-    val version: Int = 1
+    val version: Int = 1,
+    val triggerType: RuleTriggerType = RuleTriggerType.LOCATION_OR_WIFI,
+    val blockedKeywords: List<String> = emptyList(),
+    val ruleMode: RuleMode = RuleMode.BLOCKLIST
 ) {
     fun toEntity(): com.focuslock.data.local.entities.RuleEntity = com.focuslock.data.local.entities.RuleEntity(
         id = id,
@@ -34,7 +37,10 @@ data class Rule(
         createdAt = createdAt,
         updatedAt = updatedAt,
         weakenedAt = weakenedAt,
-        version = version
+        version = version,
+        triggerType = triggerType.name,
+        blockedKeywords = blockedKeywords,
+        ruleMode = ruleMode.name
     )
 
     companion object {
@@ -52,7 +58,12 @@ data class Rule(
             createdAt = entity.createdAt,
             updatedAt = entity.updatedAt,
             weakenedAt = entity.weakenedAt,
-            version = entity.version
+            version = entity.version,
+            triggerType = runCatching { RuleTriggerType.valueOf(entity.triggerType) }
+                .getOrDefault(RuleTriggerType.LOCATION_OR_WIFI),
+            blockedKeywords = entity.blockedKeywords,
+            ruleMode = runCatching { RuleMode.valueOf(entity.ruleMode) }
+                .getOrDefault(RuleMode.BLOCKLIST)
         )
     }
 }

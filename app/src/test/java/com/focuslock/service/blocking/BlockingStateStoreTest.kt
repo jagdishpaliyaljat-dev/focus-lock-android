@@ -120,6 +120,81 @@ class BlockingStateStoreTest {
         )
     }
 
+    @Test
+    fun scheduleOnlyRuleBlocksWithoutLocation() {
+        val rule = rule(
+            name = "Sleep Lock",
+            packages = listOf("com.google.android.youtube")
+        ).copy(triggerType = com.focuslock.domain.model.RuleTriggerType.SCHEDULE_ONLY)
+
+        val result = BlockingStateStore.computeBlocked(
+            rules = listOf(rule),
+            locationActiveIds = emptySet(),
+            emergencyActive = false
+        )
+
+        assertTrue("com.google.android.youtube" in result.blockedPackages)
+        assertEquals("Sleep Lock", result.reasons["com.google.android.youtube"])
+    }
+
+    @Test
+    fun quickFocusBlocksEnabledRulesEvenOutsideLocation() {
+        val rule = rule(name = "Office", packages = listOf("com.instagram.android"))
+
+        val result = BlockingStateStore.computeBlocked(
+            rules = listOf(rule),
+            locationActiveIds = emptySet(),
+            emergencyActive = false,
+            quickFocusActive = true
+        )
+
+        assertTrue("com.instagram.android" in result.blockedPackages)
+        assertEquals("Quick Focus", result.reasons["com.instagram.android"])
+    }
+
+    @Test
+    fun allowlistStudyRoomOnlyPermitsAllowedAndEssentialApps() {
+        val studyRule = rule(
+            name = "Study Room",
+            packages = listOf("com.adobe.reader", "com.google.android.keep")
+        ).copy(ruleMode = com.focuslock.domain.model.RuleMode.ALLOWLIST)
+
+        val result = BlockingStateStore.computeBlocked(
+            rules = listOf(studyRule),
+            locationActiveIds = setOf(studyRule.id),
+            emergencyActive = false
+        )
+
+        assertTrue(result.allowlistActive)
+        assertTrue("com.adobe.reader" in result.allowedPackages)
+        assertFalse("com.instagram.android" in result.allowedPackages)
+        assertTrue(BlockingStateStore.isEssentialPackage("com.google.android.dialer"))
+        assertTrue(BlockingStateStore.isEssentialPackage("com.focuslock.debug"))
+        assertFalse(BlockingStateStore.isEssentialPackage("com.instagram.android"))
+    }
+
+    @Test
+    fun allowlistCombinedWithBlocklistUsesStrictestOutcome() {
+        val allowRule = rule(
+            name = "Study Room",
+            packages = listOf("com.google.android.youtube", "com.google.android.keep")
+        ).copy(ruleMode = com.focuslock.domain.model.RuleMode.ALLOWLIST)
+        val blockRule = rule(
+            name = "No Video",
+            packages = listOf("com.google.android.youtube")
+        ).copy(ruleMode = com.focuslock.domain.model.RuleMode.BLOCKLIST)
+
+        val result = BlockingStateStore.computeBlocked(
+            rules = listOf(allowRule, blockRule),
+            locationActiveIds = setOf(allowRule.id, blockRule.id),
+            emergencyActive = false
+        )
+
+        assertTrue(result.allowlistActive)
+        assertTrue("com.google.android.youtube" in result.blockedPackages)
+        assertTrue("com.google.android.keep" in result.allowedPackages)
+    }
+
     private fun rule(
         name: String,
         packages: List<String>,

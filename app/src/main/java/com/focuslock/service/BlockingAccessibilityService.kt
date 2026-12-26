@@ -2,13 +2,20 @@ package com.focuslock.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
+import com.focuslock.presentation.ui.lockscreen.MindfulPauseActivity
 import com.focuslock.service.blocking.BlockingStateStore
+import com.focuslock.service.blocking.MindfulPauseManager
+import com.focuslock.service.blocking.ShortFormBlocker
+import com.focuslock.service.blocking.UsageLimitChecker
 import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.TamperScreenDetector
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,12 +30,16 @@ class BlockingAccessibilityService : AccessibilityService() {
     @Inject lateinit var blockingStateStore: BlockingStateStore
     @Inject lateinit var blockLogRepository: BlockLogRepository
     @Inject lateinit var locationStateRefresher: LocationStateRefresher
+    @Inject lateinit var usageLimitChecker: UsageLimitChecker
+    @Inject lateinit var mindfulPauseManager: MindfulPauseManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile private var lastBlockedPackage: String? = null
     @Volatile private var lastBlockedAt: Long = 0L
     @Volatile private var lastStateRefreshAt: Long = 0L
+    @Volatile private var lastContentInspectAt: Long = 0L
+    @Volatile private var lastShortFormBounceAt: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,15 +48,14 @@ class BlockingAccessibilityService : AccessibilityService() {
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-            flags = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
-                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-            notificationTimeout = 100
+            // Removed FLAG_INCLUDE_NOT_IMPORTANT_VIEWS to drastically cut CPU/battery overhead.
+            flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            notificationTimeout = 150
             // CRITICAL: null = receive events from every app. An empty packageNames
             // array filters out all packages, so the service would never see app launches.
             packageNames = null
         }
         blockingStateStore.refresh()
-        // Seed location-active rules too, in case the foreground service is not up yet.
         locationStateRefresher.requestRefresh(freshFix = false)
         Timber.i("BlockingAccessibilityService connected")
     }
@@ -59,66 +69,167 @@ class BlockingAccessibilityService : AccessibilityService() {
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == this.packageName) return
-        // Anti-tamper audit: record Settings visits during an active rule, but never
-        // cover Settings with the lock overlay. The user may be repairing the very
-        // accessibility/location permissions that blocking needs.
+        if (isIgnoredPackage(packageName)) return
+
         val isWindowTransition = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        if (isWindowTransition && isSettingsPackage(packageName) &&
-            blockingStateStore.activeRuleCount.value > 0
-        ) {
-            scope.launch {
-                runCatching {
-                    blockLogRepository.logBlock(
-                        BlockLog(
-                            ruleId = null,
-                            type = BlockType.SETTINGS_ACCESS,
-                            targetPackage = packageName,
-                            targetDomain = null
-                        )
-                    )
-                }
+        val now = SystemClock.elapsedRealtime()
+        val prefs = blockingStateStore.focusModePrefs
+
+        // Fast-path: throttle high-frequency content-changed events and only inspect them
+        // for Settings tamper screens or short-form video apps.
+        val isSettings = TamperScreenDetector.isSettingsPackage(packageName)
+        val isInstaller = TamperScreenDetector.isInstallerPackage(packageName)
+        val isShortFormApp = prefs.shortFormBlockerEnabled && ShortFormBlocker.isSupportedPackage(packageName)
+
+        if (!isWindowTransition) {
+            if (!isSettings && !isInstaller && !isShortFormApp) return
+            if (now - lastContentInspectAt < CONTENT_INSPECT_THROTTLE_MS) return
+            lastContentInspectAt = now
+        }
+
+        refreshStateIfStale()
+
+        // 1. Uninstall protection: block package installers outright, but in Settings block
+        //    ONLY sensitive anti-tamper sub-pages (so Wi-Fi, Bluetooth, Hotspot still work).
+        val uninstallProtectionActive = blockingStateStore.isUninstallProtectionActive()
+        if (uninstallProtectionActive && isInstaller) {
+            bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Uninstall protection (installer)")
+            return
+        }
+
+        if (isSettings && uninstallProtectionActive) {
+            val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
+            if (TamperScreenDetector.isSensitiveSettingsScreen(event.className?.toString(), texts)) {
+                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Settings page")
+                return
+            }
+            if (isWindowTransition && blockingStateStore.activeRuleCount.value > 0) {
+                logEvent(BlockType.SETTINGS_ACCESS, packageName)
+            }
+            return
+        }
+
+        // 2. Full app blocking from active focus rules or Quick Focus session.
+        if (blockingStateStore.isBlocked(packageName)) {
+            val reason = blockingStateStore.reasonFor(packageName) ?: "Focus rule"
+            bouncePackage(packageName, BlockType.APP_LAUNCH, reason)
+            return
+        }
+
+        // 3. Skip usage limits / mindful pause / short-form checks during emergency bypass.
+        if (blockingStateStore.isEmergencyUnlockActiveMemory()) return
+
+        // 4. Daily usage limit enforcement (uses cached UsageStatsManager lookups).
+        if (prefs.dailyLimits.containsKey(packageName)) {
+            if (usageLimitChecker.isLimitExceeded(packageName, prefs.dailyLimits)) {
+                bouncePackage(packageName, BlockType.DAILY_LIMIT_REACHED, "Daily time limit reached")
+                return
+            }
+            // Mindful breathing pause before entering a time-limited app.
+            if (isWindowTransition && prefs.mindfulPauseEnabled &&
+                mindfulPauseManager.shouldShowPause(packageName, now)
+            ) {
+                launchMindfulPause(packageName, prefs.mindfulPauseSeconds)
+                return
             }
         }
 
-        if (isIgnoredPackage(packageName)) return
+        // 5. In-app Shorts / Reels / Explore blocker (keeps DMs, calls, lectures usable).
+        if (isShortFormApp && now - lastShortFormBounceAt >= SHORT_FORM_COOLDOWN_MS) {
+            val viewIds = collectViewIds(maxNodes = MAX_SHORT_FORM_NODES)
+            val matched = ShortFormBlocker.detect(packageName, viewIds, event.className?.toString())
+            if (matched != null) {
+                lastShortFormBounceAt = now
+                Timber.i("Blocked short-form feed: $matched ($packageName)")
+                logEvent(BlockType.SHORT_FORM_CONTENT, packageName)
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
+    }
 
-        // Refresh schedule-based state opportunistically (cheap in-memory check),
-        // throttled because content-changed events can arrive many times per second.
-        refreshStateIfStale()
-
-        val uninstallProtectionActive = blockingStateStore.isUninstallProtectionActive()
-        val blockedByRule = blockingStateStore.isBlocked(packageName)
-        val blockedByProtection = uninstallProtectionActive && isUninstallProtectionPackage(packageName)
-        if (!blockedByRule && !blockedByProtection) return
-
+    private fun bouncePackage(packageName: String, type: BlockType, reason: String) {
         val now = SystemClock.elapsedRealtime()
-        if (packageName == lastBlockedPackage && now - lastBlockedAt < 1500) return
+        if (packageName == lastBlockedPackage && now - lastBlockedAt < BLOCK_COOLDOWN_MS) return
         lastBlockedPackage = packageName
         lastBlockedAt = now
 
-        val reason = blockingStateStore.reasonFor(packageName)
-            ?: if (blockedByProtection) "Uninstall protection" else "Focus rule"
-        Timber.i("Blocked app launch: $packageName ($reason)")
+        Timber.i("Blocked $packageName ($reason)")
+        logEvent(type, packageName)
 
+        val wentBack = performGlobalAction(GLOBAL_ACTION_BACK)
+        if (!wentBack) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+    }
+
+    private fun launchMindfulPause(targetPackage: String, seconds: Int) {
+        runCatching {
+            val intent = Intent(this, MindfulPauseActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_HISTORY)
+                putExtra(MindfulPauseActivity.EXTRA_TARGET_PACKAGE, targetPackage)
+                putExtra(MindfulPauseActivity.EXTRA_SECONDS, seconds)
+            }
+            startActivity(intent)
+        }.onFailure { Timber.w(it, "Could not launch MindfulPauseActivity") }
+    }
+
+    private fun logEvent(type: BlockType, packageName: String) {
         scope.launch {
             runCatching {
                 blockLogRepository.logBlock(
                     BlockLog(
                         ruleId = null,
-                        type = BlockType.APP_LAUNCH,
+                        type = type,
                         targetPackage = packageName,
                         targetDomain = null
                     )
                 )
             }
         }
+    }
 
-        // Bounce the user out immediately instead of showing a lock screen.
-        val wentBack = performGlobalAction(GLOBAL_ACTION_BACK)
-        if (!wentBack) {
-            performGlobalAction(GLOBAL_ACTION_HOME)
+    private fun collectVisibleTexts(maxNodes: Int): List<String> {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
+        val result = ArrayList<String>(24)
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(root)
+        var visited = 0
+        try {
+            while (stack.isNotEmpty() && visited < maxNodes) {
+                val node = stack.removeLast()
+                visited++
+                node.text?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
+                node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let(stack::add)
+                }
+            }
+        } catch (_: Throwable) {
+            // Window may vanish mid-traversal.
         }
+        return result
+    }
+
+    private fun collectViewIds(maxNodes: Int): List<String> {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
+        val result = ArrayList<String>(32)
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(root)
+        var visited = 0
+        try {
+            while (stack.isNotEmpty() && visited < maxNodes) {
+                val node = stack.removeLast()
+                visited++
+                node.viewIdResourceName?.let(result::add)
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let(stack::add)
+                }
+            }
+        } catch (_: Throwable) {
+            // Window may vanish mid-traversal.
+        }
+        return result
     }
 
     override fun onInterrupt() {
@@ -132,19 +243,6 @@ class BlockingAccessibilityService : AccessibilityService() {
         blockingStateStore.refresh()
     }
 
-    private fun isUninstallProtectionPackage(packageName: String): Boolean {
-        return packageName == "com.android.settings" ||
-                packageName == "com.android.packageinstaller" ||
-                packageName == "com.google.android.packageinstaller" ||
-                packageName == "com.miui.packageinstaller" ||
-                packageName == "com.samsung.android.packageinstaller" ||
-                packageName == "com.miui.securitycenter" ||
-                packageName == "com.coloros.safecenter" ||
-                packageName == "com.oplus.securitypermission" ||
-                packageName == "com.vivo.permissionmanager" ||
-                packageName == "com.iqoo.secure"
-    }
-
     private fun isIgnoredPackage(packageName: String): Boolean {
         return packageName == "com.android.systemui" ||
                 packageName == "com.android.launcher" ||
@@ -156,7 +254,11 @@ class BlockingAccessibilityService : AccessibilityService() {
                 packageName.startsWith("com.android.inputmethod")
     }
 
-    private fun isSettingsPackage(packageName: String): Boolean {
-        return packageName == "com.android.settings" || packageName.endsWith(".settings")
+    companion object {
+        private const val BLOCK_COOLDOWN_MS = 1_500L
+        private const val CONTENT_INSPECT_THROTTLE_MS = 400L
+        private const val SHORT_FORM_COOLDOWN_MS = 1_200L
+        private const val MAX_SETTINGS_NODES = 80
+        private const val MAX_SHORT_FORM_NODES = 120
     }
 }

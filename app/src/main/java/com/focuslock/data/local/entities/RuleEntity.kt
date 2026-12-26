@@ -29,5 +29,9 @@ data class RuleEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val weakenedAt: Long? = null,  // When rule was last weakened (24-48h delay)
-    val version: Int = 1  // For optimistic locking
+    val version: Int = 1,  // For optimistic locking
+    val triggerType: String = "LOCATION_OR_WIFI",
+    @TypeConverters(Converters::class)
+    val blockedKeywords: List<String> = emptyList(),
+    val ruleMode: String = "BLOCKLIST"
 )

@@ -2,6 +2,7 @@ package com.focuslock.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.focuslock.data.local.entities.PendingRuleChangeEntity
 import com.focuslock.data.repository.RuleRepository
 import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.Rule
@@ -9,10 +10,13 @@ import com.focuslock.domain.model.RuleSchedule
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.GeofenceManager
 import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.PendingRuleChangeManager
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -21,6 +25,7 @@ import javax.inject.Inject
 data class RulesUiState(
     val rules: List<Rule> = emptyList(),
     val locationActiveIds: Set<String> = emptySet(),
+    val pendingChangesByRuleId: Map<String, PendingRuleChangeEntity> = emptyMap(),
     val isLoading: Boolean = true
 )
 
@@ -30,26 +35,53 @@ class RulesViewModel @Inject constructor(
     private val geofenceManager: GeofenceManager,
     private val locationStateRefresher: LocationStateRefresher,
     private val settingsRepository: SettingsRepository,
-    private val blockingStateStore: BlockingStateStore
+    private val blockingStateStore: BlockingStateStore,
+    private val pendingRuleChangeManager: PendingRuleChangeManager
 ) : ViewModel() {
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
 
     val uiState: StateFlow<RulesUiState> = combine(
         ruleRepository.getAllRules(),
-        blockingStateStore.locationActiveRuleIdsFlow
-    ) { rules, locationIds ->
+        blockingStateStore.locationActiveRuleIdsFlow,
+        pendingRuleChangeManager.observeAll()
+    ) { rules, locationIds, pending ->
         RulesUiState(
             rules = rules,
             locationActiveIds = locationIds,
+            pendingChangesByRuleId = pending.associateBy { it.ruleId },
             isLoading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RulesUiState())
 
+    fun clearMessage() { _message.value = null }
+
+    fun cancelPendingChange(ruleId: String) {
+        viewModelScope.launch {
+            pendingRuleChangeManager.cancelForRule(ruleId)
+            _message.value = "Pending rule change cancelled."
+        }
+    }
+
     fun deleteRule(id: String) {
         viewModelScope.launch {
             val settings = settingsRepository.getSettingsSync()
-            if (!PolicyGuard.canModifySettings(settings)) return@launch
-            ruleRepository.deleteRule(id)
-            geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+            if (!PolicyGuard.canModifySettings(settings)) {
+                _message.value = "Rules can only be deleted during ${settings.getUnlockWindowDisplay()}."
+                return@launch
+            }
+            val existing = ruleRepository.getRuleById(id) ?: return@launch
+            if (!existing.isEnabled) {
+                ruleRepository.deleteRule(id)
+                pendingRuleChangeManager.cancelForRule(id)
+                geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+                _message.value = "Disabled rule deleted."
+                return@launch
+            }
+            // Enforce 24-hour cooling-off delay before deleting an enabled rule.
+            pendingRuleChangeManager.scheduleDelete(id)
+            _message.value = "Deletion scheduled. Rule will stay active for 24 hours before removal."
         }
     }
 
@@ -58,11 +90,20 @@ class RulesViewModel @Inject constructor(
             val settings = settingsRepository.getSettingsSync()
             val existing = ruleRepository.getRuleById(id) ?: return@launch
             val weakening = existing.isEnabled && !enabled
-            if (weakening && !PolicyGuard.canModifySettings(settings)) return@launch
-            if (weakening) ruleRepository.setRuleWeakened(id)
-            ruleRepository.setRuleEnabled(id, enabled)
+            if (weakening) {
+                if (!PolicyGuard.canModifySettings(settings)) {
+                    _message.value = "Rules can only be disabled during ${settings.getUnlockWindowDisplay()}."
+                    return@launch
+                }
+                pendingRuleChangeManager.scheduleDisable(id)
+                _message.value = "Disable scheduled. Rule stays active for 24 hours."
+                return@launch
+            }
+            // Re-enabling cancels any pending disable/delete immediately.
+            pendingRuleChangeManager.cancelForRule(id)
+            ruleRepository.setRuleEnabled(id, true)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
-            if (enabled) locationStateRefresher.requestRefresh(freshFix = true)
+            locationStateRefresher.requestRefresh(freshFix = true)
         }
     }
 

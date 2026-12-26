@@ -43,4 +43,17 @@ object PermissionUtils {
         } else true
         return fine && bg
     }
+
+    fun hasFineLocation(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun hasUsageAccess(context: Context): Boolean = isUsageAccessGranted(context)
+
+    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    fun isBatteryOptimizationIgnored(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
 }

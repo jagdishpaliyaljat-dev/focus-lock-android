@@ -27,10 +27,8 @@ class LockOverlayActivity : ComponentActivity() {
                 var showEmergency by remember { mutableStateOf(false) }
                 if (showEmergency) {
                     EmergencyUnlockScreen(
-                        remainingThisMonth = 2, // Phase 5: real count from repository
                         onCancel = { showEmergency = false },
                         onConfirm = {
-                            // Phase 5: log emergency unlock, temporarily allow package, enforce limit/wait.
                             goHome()
                         }
                     )

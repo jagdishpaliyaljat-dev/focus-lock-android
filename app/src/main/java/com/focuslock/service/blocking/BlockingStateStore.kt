@@ -3,6 +3,9 @@ package com.focuslock.service.blocking
 import android.os.SystemClock
 import com.focuslock.data.repository.RuleRepository
 import com.focuslock.domain.model.Rule
+import com.focuslock.domain.model.RuleMode
+import com.focuslock.domain.model.RuleTriggerType
+import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.SecurityStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,14 +15,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * In-memory snapshot for fast foreground-app blocking decisions.
- * A rule blocks only when its location/WiFi trigger is active AND its schedule is active.
- * The emergency bypass timestamp is cached so accessibility events never touch the disk.
+ * In-memory snapshot for fast foreground-app, short-form, limit, and notification blocking decisions.
+ * - BLOCKLIST rules block only the selected apps.
+ * - ALLOWLIST rules (Study Room mode) allow ONLY selected apps (+ essential phone/system apps)
+ *   and block everything else.
+ * - If both are active, strictest wins: blocked if in blocklist OR (allowlist active and not allowed).
  */
 @Singleton
 class BlockingStateStore @Inject constructor(
@@ -28,35 +34,38 @@ class BlockingStateStore @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @Volatile
-    private var blockedPackages: Set<String> = emptySet()
+    @Volatile private var blockedPackages: Set<String> = emptySet()
+    @Volatile private var activeRuleNames: Map<String, String> = emptyMap()
+    @Volatile private var allowlistActive: Boolean = false
+    @Volatile private var allowedPackages: Set<String> = emptySet()
+    @Volatile private var allowlistRuleName: String? = null
+    @Volatile private var rulesSnapshot: List<Rule> = emptyList()
+    @Volatile private var emergencyUnlockUntil: Long = 0L
+    @Volatile private var uninstallProtectionEnabled: Boolean = false
+    @Volatile private var uninstallUnlockUntilEpochMs: Long = 0L
+    @Volatile private var _focusModePrefs: FocusModePrefs = FocusModePrefs()
 
-    @Volatile
-    private var activeRuleNames: Map<String, String> = emptyMap() // package -> rule name
-
-    @Volatile
-    private var rulesSnapshot: List<Rule> = emptyList()
-
-    @Volatile
-    private var emergencyUnlockUntil: Long = 0L
-
-    @Volatile
-    private var uninstallProtectionEnabled: Boolean = false
-
-    @Volatile
-    private var uninstallUnlockUntilEpochMs: Long = 0L
+    val focusModePrefs: FocusModePrefs
+        get() = _focusModePrefs
 
     private val _activeRuleCount = MutableStateFlow(0)
-
-    /** Live count of rules whose location trigger and schedule are active right now. */
     val activeRuleCount: StateFlow<Int> = _activeRuleCount.asStateFlow()
 
-    private val locationActiveRuleIds = ConcurrentHashMap.newKeySet<String>()
+    private val _allowlistActiveFlow = MutableStateFlow(false)
+    val allowlistActiveFlow: StateFlow<Boolean> = _allowlistActiveFlow.asStateFlow()
+
+    private val _allowlistInfoFlow = MutableStateFlow<Pair<String, Int>?>(null)
+    /** Live `(ruleName, allowedAppCount)` when a Study Room ALLOWLIST rule is active. */
+    val allowlistInfoFlow: StateFlow<Pair<String, Int>?> = _allowlistInfoFlow.asStateFlow()
+
+    private val geofenceActiveRuleIds = ConcurrentHashMap.newKeySet<String>()
+    private val wifiActiveRuleIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _locationActiveRuleIdsFlow = MutableStateFlow<Set<String>>(emptySet())
-
-    /** Live set of rule IDs whose location/WiFi trigger is currently active. */
     val locationActiveRuleIdsFlow: StateFlow<Set<String>> = _locationActiveRuleIdsFlow.asStateFlow()
+
+    private val _quickFocusRemainingMin = MutableStateFlow(0)
+    val quickFocusRemainingMin: StateFlow<Int> = _quickFocusRemainingMin.asStateFlow()
 
     fun start() {
         scope.launch {
@@ -73,50 +82,104 @@ class BlockingStateStore @Inject constructor(
             }
         }
         scope.launch {
-            ruleRepository.getEnabledRules().collectLatest { rules ->
-                rulesSnapshot = rules
+            securityStateStore.focusModePrefsFlow.collectLatest { prefs ->
+                _focusModePrefs = prefs
                 refresh()
             }
         }
         scope.launch {
-            // Re-evaluate time windows periodically so status flips promptly at start/end minutes.
-            while (true) {
-                kotlinx.coroutines.delay(30_000L)
-                if (rulesSnapshot.isNotEmpty()) refresh()
+            ruleRepository.getEnabledRules().collectLatest { rules ->
+                rulesSnapshot = rules
+                refresh()
             }
         }
     }
 
     @Synchronized
     fun refresh() {
-        val remaining = emergencyUnlockUntil - SystemClock.elapsedRealtime()
-        val emergencyActive = remaining in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val remainingEmergency = emergencyUnlockUntil - nowElapsed
+        val emergencyActive = remainingEmergency in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
+        val quickFocusActive = _focusModePrefs.isQuickFocusActive(nowElapsed)
+        _quickFocusRemainingMin.value = _focusModePrefs.quickFocusMinutesRemaining(nowElapsed)
+
+        val locationUnion = HashSet<String>(geofenceActiveRuleIds.size + wifiActiveRuleIds.size).apply {
+            addAll(geofenceActiveRuleIds)
+            addAll(wifiActiveRuleIds)
+        }
         val result = computeBlocked(
             rules = rulesSnapshot,
-            locationActiveIds = locationActiveRuleIds.toSet(),
-            emergencyActive = emergencyActive
+            locationActiveIds = locationUnion,
+            emergencyActive = emergencyActive,
+            quickFocusActive = quickFocusActive
         )
         blockedPackages = result.blockedPackages
         activeRuleNames = result.reasons
+        allowlistActive = result.allowlistActive
+        allowedPackages = result.allowedPackages
+        allowlistRuleName = result.allowlistReason
         _activeRuleCount.value = result.activeRuleIds.size
+        _allowlistActiveFlow.value = result.allowlistActive
+        _allowlistInfoFlow.value = if (result.allowlistActive && result.allowlistReason != null) {
+            result.allowlistReason to result.allowedPackages.size
+        } else {
+            null
+        }
     }
 
     fun setLocationActive(ruleId: String, active: Boolean) {
-        if (active) locationActiveRuleIds.add(ruleId) else locationActiveRuleIds.remove(ruleId)
-        _locationActiveRuleIdsFlow.value = locationActiveRuleIds.toSet()
+        if (active) geofenceActiveRuleIds.add(ruleId) else geofenceActiveRuleIds.remove(ruleId)
+        emitLocationUnion()
         refresh()
     }
 
-    fun isBlocked(packageName: String): Boolean = packageName in blockedPackages
+    fun setWifiActive(ruleId: String, active: Boolean) {
+        if (active) wifiActiveRuleIds.add(ruleId) else wifiActiveRuleIds.remove(ruleId)
+        emitLocationUnion()
+        refresh()
+    }
 
-    fun reasonFor(packageName: String): String? = activeRuleNames[packageName]
+    fun clearAllWifiExcept(activeIds: Set<String>) {
+        wifiActiveRuleIds.retainAll(activeIds)
+        emitLocationUnion()
+        refresh()
+    }
+
+    private fun emitLocationUnion() {
+        _locationActiveRuleIdsFlow.value = buildSet {
+            addAll(geofenceActiveRuleIds)
+            addAll(wifiActiveRuleIds)
+        }
+    }
+
+    fun isBlocked(packageName: String): Boolean {
+        if (packageName in blockedPackages) return true
+        if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
+            return true
+        }
+        return false
+    }
+
+    fun reasonFor(packageName: String): String? {
+        activeRuleNames[packageName]?.let { return it }
+        if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
+            return allowlistRuleName ?: "Study Room mode"
+        }
+        return null
+    }
 
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
 
-    /**
-     * Returns true when uninstall protection should block Settings/package-installer flows.
-     * Paused only during the once-per-month 15-minute uninstall window.
-     */
+    fun isEmergencyUnlockActiveMemory(): Boolean {
+        val remaining = emergencyUnlockUntil - SystemClock.elapsedRealtime()
+        return remaining in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
+    }
+
+    fun hasEnabledLocationRules(): Boolean =
+        rulesSnapshot.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+
+    fun snapshotRules(): List<Rule> = rulesSnapshot
+
     fun isUninstallProtectionActive(): Boolean {
         val nowEpoch = System.currentTimeMillis()
         val monthlyUnlockActive = SecurityStateStore.isUninstallUnlockWindowActive(
@@ -129,36 +192,110 @@ class BlockingStateStore @Inject constructor(
 
     fun snapshotPackages(): Set<String> = blockedPackages
 
+    fun msUntilNextMinuteBoundary(): Long {
+        val cal = Calendar.getInstance()
+        val secs = cal.get(Calendar.SECOND)
+        val ms = cal.get(Calendar.MILLISECOND)
+        return ((60 - secs) * 1000L - ms).coerceIn(5_000L, 60_000L)
+    }
+
     companion object {
+        /**
+         * Packages that always remain accessible in ALLOWLIST (Study Room) mode so calling,
+         * emergency access, home screen, and keyboards can never lock the user out.
+         */
+        private val ESSENTIAL_PACKAGES = setOf(
+            "com.focuslock",
+            "com.focuslock.debug",
+            "com.android.systemui",
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.samsung.android.incallui",
+            "com.android.incallui",
+            "com.android.emergency",
+            "com.google.android.apps.safetyhub",
+            "com.android.contacts",
+            "com.google.android.contacts",
+            "com.samsung.android.app.contacts",
+            "com.android.settings",
+            "com.google.android.inputmethod.latin",
+            "com.samsung.android.honeyboard",
+            "com.touchtype.swiftkey"
+        )
+
+        fun isEssentialPackage(packageName: String): Boolean {
+            if (packageName in ESSENTIAL_PACKAGES) return true
+            val lower = packageName.lowercase()
+            return lower.contains("launcher") ||
+                lower.endsWith(".home") ||
+                lower.startsWith("com.android.inputmethod") ||
+                lower.contains(".dialer") ||
+                lower.contains("incallui")
+        }
+
         internal data class Evaluation(
             val blockedPackages: Set<String>,
             val reasons: Map<String, String>,
-            val activeRuleIds: Set<String>
+            val activeRuleIds: Set<String>,
+            val allowlistActive: Boolean = false,
+            val allowedPackages: Set<String> = emptySet(),
+            val allowlistReason: String? = null
         )
 
         internal fun computeBlocked(
             rules: List<Rule>,
             locationActiveIds: Set<String>,
-            emergencyActive: Boolean
+            emergencyActive: Boolean,
+            quickFocusActive: Boolean = false
         ): Evaluation {
             if (emergencyActive) return Evaluation(emptySet(), emptyMap(), emptySet())
 
             val blocked = mutableSetOf<String>()
             val reasons = mutableMapOf<String, String>()
             val activeIds = mutableSetOf<String>()
+            var allowlistActive = false
+            val allowed = mutableSetOf<String>()
+            var allowlistLabel: String? = null
 
             for (rule in rules) {
                 if (!rule.isEnabled) continue
-                if (!locationActiveIds.contains(rule.id)) continue
-                if (!rule.schedule.isActiveNow()) continue
+
+                val activeNow = when {
+                    quickFocusActive -> true
+                    rule.triggerType == RuleTriggerType.SCHEDULE_ONLY -> rule.schedule.isActiveNow()
+                    else -> locationActiveIds.contains(rule.id) && rule.schedule.isActiveNow()
+                }
+                if (!activeNow) continue
 
                 activeIds += rule.id
-                rule.blockedAppPackages.forEach { pkg ->
-                    blocked += pkg
-                    reasons[pkg] = rule.name
+                val label = if (quickFocusActive && rule.triggerType != RuleTriggerType.SCHEDULE_ONLY && !locationActiveIds.contains(rule.id)) {
+                    "Quick Focus"
+                } else {
+                    rule.name
+                }
+
+                if (rule.ruleMode == RuleMode.ALLOWLIST) {
+                    allowlistActive = true
+                    allowed += rule.blockedAppPackages
+                    if (allowlistLabel == null) allowlistLabel = "$label (Study Room)"
+                } else {
+                    rule.blockedAppPackages.forEach { pkg ->
+                        blocked += pkg
+                        reasons[pkg] = label
+                    }
                 }
             }
-            return Evaluation(blocked, reasons, activeIds)
+            return Evaluation(
+                blockedPackages = blocked,
+                reasons = reasons,
+                activeRuleIds = activeIds,
+                allowlistActive = allowlistActive,
+                allowedPackages = allowed,
+                allowlistReason = allowlistLabel
+            )
         }
     }
 }

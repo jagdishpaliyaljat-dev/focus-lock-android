@@ -74,15 +74,11 @@ fun MainNavHost(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier.navigationBarsPadding()
-                ) {
-                    FocusBottomBar(
-                        items = tabs,
-                        selectedRoute = selectedRoute,
-                        onSelect = { tab -> navigateToTab(tab.route) }
-                    )
-                }
+                FocusBottomBar(
+                    items = tabs,
+                    selectedRoute = selectedRoute,
+                    onSelect = { tab -> navigateToTab(tab.route) }
+                )
             }
         }
     ) { innerPadding ->

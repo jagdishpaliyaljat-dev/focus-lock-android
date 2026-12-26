@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.focuslock">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Core permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -75,7 +74,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Lock Overlay (shown when blocked app/site is detected) -->
+        <!-- Lock Overlay -->
         <activity
             android:name=".presentation.ui.lockscreen.LockOverlayActivity"
             android:exported="false"
@@ -85,7 +84,15 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.FocusLock" />
 
-        <!-- Accessibility Service (App Blocking) - Phase 2 -->
+        <!-- Mindful Breathing Pause Overlay -->
+        <activity
+            android:name=".presentation.ui.lockscreen.MindfulPauseActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.FocusLock" />
+
+        <!-- Accessibility Service (App Blocking, Smart Settings Guard, Reels/Shorts Blocker) -->
         <service
             android:name=".service.BlockingAccessibilityService"
             android:label="@string/accessibility_service_name"
@@ -99,18 +106,42 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- VPN Service (Website Blocking) - Phase 4 -->
+        <!-- VPN Service (Website & Adult DNS Filtering) -->
         <service
             android:name=".service.FilteringVpnService"
             android:label="@string/vpn_service_name"
             android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="dataSync"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
 
-        <!-- Geofence Broadcast Receiver - Phase 3 -->
+        <!-- Notification Shield -->
+        <service
+            android:name=".service.FocusNotificationListenerService"
+            android:label="Focus Lock Notification Shield"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Quick Settings Tile (1-Tap Deep Focus Timer) -->
+        <service
+            android:name=".service.FocusTileService"
+            android:label="Focus Lock"
+            android:icon="@android:drawable/ic_lock_lock"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Geofence Broadcast Receiver -->
         <receiver
             android:name=".receiver.GeofenceBroadcastReceiver"
             android:enabled="true"
@@ -139,13 +170,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Foreground Service for persistent blocking - Phase 2 -->
+        <!-- Foreground Service for persistent blocking -->
         <service
             android:name=".service.BlockingForegroundService"
             android:foregroundServiceType="dataSync|location"
             android:exported="false" />
 
-        <!-- Device Admin Receiver - Phase 5 -->
+        <!-- Device Admin Receiver -->
         <receiver
             android:name=".receiver.DeviceAdminReceiver"
             android:description="@string/device_admin_description"

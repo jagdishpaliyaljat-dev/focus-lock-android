@@ -287,6 +287,10 @@ class InsightsViewModel @Inject constructor(
         BlockType.PERMISSION_DISABLED -> "Permission"
         BlockType.TIME_CHANGE_DETECTED -> "Time change"
         BlockType.SAFE_MODE_DETECTED -> "Safe mode"
+        BlockType.SHORT_FORM_CONTENT -> "Reels / Shorts"
+        BlockType.DAILY_LIMIT_REACHED -> "Daily limit"
+        BlockType.NOTIFICATION_MUTED -> "Muted alert"
+        BlockType.EMERGENCY_UNLOCK -> "Emergency unlock"
     }
 
     private fun prettyPackage(pkg: String): String {

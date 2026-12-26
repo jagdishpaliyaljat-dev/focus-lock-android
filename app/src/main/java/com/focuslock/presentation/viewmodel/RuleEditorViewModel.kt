@@ -5,10 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.focuslock.data.repository.RuleRepository
 import com.focuslock.data.repository.SettingsRepository
 import com.focuslock.domain.model.Rule
+import com.focuslock.domain.model.RuleMode
 import com.focuslock.domain.model.RuleSchedule
+import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.domain.model.WeekDay
 import com.focuslock.service.location.GeofenceManager
 import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.PendingRuleChangeManager
 import com.focuslock.service.security.PolicyGuard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,18 +23,22 @@ import javax.inject.Inject
 data class RuleEditorUiState(
     val id: String? = null,
     val name: String = "",
+    val triggerType: RuleTriggerType = RuleTriggerType.LOCATION_OR_WIFI,
+    val ruleMode: RuleMode = RuleMode.BLOCKLIST,
     val latitude: String = "0.0",
     val longitude: String = "0.0",
     val radiusMeters: String = "10",
     val wifiSsid: String = "",
     val blockedApps: List<String> = emptyList(),
     val blockedDomains: List<String> = emptyList(),
+    val blockedKeywords: List<String> = emptyList(),
     val scheduleEnabled: Boolean = true,
     val startMinute: Int = 0,
     val endMinute: Int = 1439,
     val selectedDays: List<WeekDay> = WeekDay.entries.toList(),
     val isSaving: Boolean = false,
     val saved: Boolean = false,
+    val pendingNotice: String? = null,
     val error: String? = null
 )
 
@@ -40,7 +47,8 @@ class RuleEditorViewModel @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val geofenceManager: GeofenceManager,
     private val locationStateRefresher: LocationStateRefresher,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val pendingRuleChangeManager: PendingRuleChangeManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RuleEditorUiState())
@@ -53,12 +61,15 @@ class RuleEditorViewModel @Inject constructor(
             _uiState.value = RuleEditorUiState(
                 id = rule.id,
                 name = rule.name,
+                triggerType = rule.triggerType,
+                ruleMode = rule.ruleMode,
                 latitude = rule.latitude.toString(),
                 longitude = rule.longitude.toString(),
                 radiusMeters = rule.radiusMeters.coerceIn(10, 500).toString(),
                 wifiSsid = rule.wifiSsid.orEmpty(),
                 blockedApps = rule.blockedAppPackages,
                 blockedDomains = rule.blockedDomains,
+                blockedKeywords = rule.blockedKeywords,
                 scheduleEnabled = rule.schedule.enabled,
                 startMinute = rule.schedule.startMinuteOfDay,
                 endMinute = rule.schedule.endMinuteOfDay,
@@ -68,6 +79,13 @@ class RuleEditorViewModel @Inject constructor(
     }
 
     fun updateName(v: String) { _uiState.value = _uiState.value.copy(name = v) }
+    fun updateRuleMode(mode: RuleMode) { _uiState.value = _uiState.value.copy(ruleMode = mode) }
+    fun updateTriggerType(type: RuleTriggerType) {
+        _uiState.value = _uiState.value.copy(
+            triggerType = type,
+            scheduleEnabled = if (type == RuleTriggerType.SCHEDULE_ONLY) true else _uiState.value.scheduleEnabled
+        )
+    }
     fun updateLatitude(v: String) { _uiState.value = _uiState.value.copy(latitude = v) }
     fun updateLongitude(v: String) { _uiState.value = _uiState.value.copy(longitude = v) }
     fun updateRadius(v: String) { _uiState.value = _uiState.value.copy(radiusMeters = v) }
@@ -75,6 +93,10 @@ class RuleEditorViewModel @Inject constructor(
     fun updateDomains(v: String) {
         val domains = v.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
         _uiState.value = _uiState.value.copy(blockedDomains = domains)
+    }
+    fun updateKeywords(v: String) {
+        val keywords = v.split(",", "\n").map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        _uiState.value = _uiState.value.copy(blockedKeywords = keywords)
     }
     fun updateApps(v: String) {
         val apps = v.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
@@ -127,44 +149,52 @@ class RuleEditorViewModel @Inject constructor(
 
     fun save() {
         val s = _uiState.value
-        val lat = s.latitude.toDoubleOrNull()
-        val lng = s.longitude.toDoubleOrNull()
-        val radius = s.radiusMeters.toIntOrNull()
+        val isScheduleOnly = s.triggerType == RuleTriggerType.SCHEDULE_ONLY
+        val lat = if (isScheduleOnly) s.latitude.toDoubleOrNull() ?: 0.0 else s.latitude.toDoubleOrNull()
+        val lng = if (isScheduleOnly) s.longitude.toDoubleOrNull() ?: 0.0 else s.longitude.toDoubleOrNull()
+        val radius = if (isScheduleOnly) s.radiusMeters.toIntOrNull()?.coerceIn(10, 500) ?: 10 else s.radiusMeters.toIntOrNull()
         when {
             s.name.isBlank() -> { _uiState.value = s.copy(error = "Name is required"); return }
-            lat == null || lng == null -> { _uiState.value = s.copy(error = "Invalid coordinates"); return }
-            radius == null || radius !in 10..500 -> { _uiState.value = s.copy(error = "Radius must be between 10m and 500m"); return }
+            !isScheduleOnly && (lat == null || lng == null) -> { _uiState.value = s.copy(error = "Invalid coordinates"); return }
+            !isScheduleOnly && (radius == null || radius !in 10..500) -> { _uiState.value = s.copy(error = "Radius must be between 10m and 500m"); return }
+            isScheduleOnly && s.selectedDays.isEmpty() -> { _uiState.value = s.copy(error = "Pick at least one day for a schedule-only rule"); return }
         }
         viewModelScope.launch {
-            _uiState.value = s.copy(isSaving = true, error = null)
+            _uiState.value = s.copy(isSaving = true, error = null, pendingNotice = null)
             val settings = settingsRepository.getSettingsSync()
             val canModify = PolicyGuard.canModifySettings(settings)
 
             val existing = s.id?.let { ruleRepository.getRuleById(it) }
             val candidate = (existing ?: Rule(
                 name = s.name.trim(),
-                latitude = lat!!,
-                longitude = lng!!,
-                radiusMeters = radius!!,
-                wifiSsid = s.wifiSsid.trim().ifBlank { null },
+                latitude = lat ?: 0.0,
+                longitude = lng ?: 0.0,
+                radiusMeters = radius ?: 10,
+                wifiSsid = if (isScheduleOnly) null else s.wifiSsid.trim().ifBlank { null },
                 blockedAppPackages = s.blockedApps,
                 blockedDomains = s.blockedDomains,
+                blockedKeywords = s.blockedKeywords,
+                triggerType = s.triggerType,
+                ruleMode = s.ruleMode,
                 schedule = RuleSchedule(
-                    enabled = s.scheduleEnabled,
+                    enabled = if (isScheduleOnly) true else s.scheduleEnabled,
                     startMinuteOfDay = s.startMinute,
                     endMinuteOfDay = s.endMinute,
                     days = s.selectedDays
                 )
             )).copy(
                 name = s.name.trim(),
-                latitude = lat!!,
-                longitude = lng!!,
-                radiusMeters = radius!!,
-                wifiSsid = s.wifiSsid.trim().ifBlank { null },
+                latitude = lat ?: 0.0,
+                longitude = lng ?: 0.0,
+                radiusMeters = radius ?: 10,
+                wifiSsid = if (isScheduleOnly) null else s.wifiSsid.trim().ifBlank { null },
                 blockedAppPackages = s.blockedApps,
                 blockedDomains = s.blockedDomains,
+                blockedKeywords = s.blockedKeywords,
+                triggerType = s.triggerType,
+                ruleMode = s.ruleMode,
                 schedule = RuleSchedule(
-                    enabled = s.scheduleEnabled,
+                    enabled = if (isScheduleOnly) true else s.scheduleEnabled,
                     startMinuteOfDay = s.startMinute,
                     endMinuteOfDay = s.endMinute,
                     days = s.selectedDays
@@ -173,22 +203,41 @@ class RuleEditorViewModel @Inject constructor(
             )
 
             val weakening = existing != null && PolicyGuard.isWeakening(existing, candidate)
-            if (!canModify && (existing != null)) {
-                _uiState.value = s.copy(isSaving = false, error = "Settings/rules can only be changed during the unlock window (${settings.getUnlockWindowDisplay()}).")
-                return@launch
-            }
-            if (weakening && !canModify) {
-                _uiState.value = s.copy(isSaving = false, error = "Weakening is only allowed during the unlock window and takes 24-48h to apply.")
+            if (existing != null && weakening) {
+                if (!canModify) {
+                    _uiState.value = s.copy(
+                        isSaving = false,
+                        error = "Weakening is only allowed during the unlock window (${settings.getUnlockWindowDisplay()}) and takes 24h to apply."
+                    )
+                    return@launch
+                }
+                // Actually enforce the 24h cooling-off delay instead of saving weakened state immediately.
+                pendingRuleChangeManager.scheduleWeaken(candidate)
+                _uiState.value = _uiState.value.copy(
+                    isSaving = false,
+                    saved = true,
+                    pendingNotice = "Weakening scheduled — your current stricter rule stays active for 24 hours."
+                )
                 return@launch
             }
 
-            val toSave = if (weakening) candidate.copy(weakenedAt = System.currentTimeMillis()) else candidate.copy(weakenedAt = null)
+            if (existing != null && !canModify) {
+                _uiState.value = s.copy(
+                    isSaving = false,
+                    error = "Existing rules can only be changed during the unlock window (${settings.getUnlockWindowDisplay()})."
+                )
+                return@launch
+            }
+
+            // Strengthening or creating a new rule takes effect immediately.
+            val toSave = candidate.copy(weakenedAt = null)
+            pendingRuleChangeManager.cancelForRule(toSave.id)
             ruleRepository.saveRule(toSave)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
-            // Activate immediately if the user is standing inside the zone they just saved.
-            locationStateRefresher.requestRefresh(freshFix = true)
-            val msg = if (weakening) "Rule saved. Weakening will take effect after 24h (pending enforcement in full scheduler)." else null
-            _uiState.value = _uiState.value.copy(isSaving = false, saved = true, error = msg)
+            if (!isScheduleOnly) {
+                locationStateRefresher.requestRefresh(freshFix = true)
+            }
+            _uiState.value = _uiState.value.copy(isSaving = false, saved = true)
         }
     }
 }

@@ -16,7 +16,7 @@ class BlocklistManager @Inject constructor(
     @Volatile private var customKeywords: Set<String> = emptySet()
 
     private val defaultKeywords = setOf(
-        "porn", "xxx", "sex", "adult", "nsfw", "hentai", "camgirl", "escort"
+        "porn", "xxx", "sex", "nsfw", "hentai", "camgirl", "escort", "xvideos", "xnxx"
     )
 
     fun loadAdultBlocklist() {
@@ -41,11 +41,13 @@ class BlocklistManager @Inject constructor(
 
         // Custom domain block (Phase 4 rule domains)
         if (matchesAny(h, customDomains)) return BlockReason.CUSTOM_DOMAIN
-        if (matchesKeyword(h, customKeywords)) return BlockReason.CUSTOM_KEYWORD
+        if (matchesKeywordBoundary(h, customKeywords, allowSubstring = true)) return BlockReason.CUSTOM_KEYWORD
 
         if (adultShieldEnabled) {
             if (matchesAny(h, adultDomains)) return BlockReason.ADULT_DOMAIN
-            if (matchesKeyword(h, defaultKeywords)) return BlockReason.ADULT_KEYWORD
+            // Use label/token boundary matching for default keywords to avoid false positives
+            // such as sussex.ac.uk or middlesex.edu.
+            if (matchesKeywordBoundary(h, defaultKeywords, allowSubstring = false)) return BlockReason.ADULT_KEYWORD
         }
         return null
     }
@@ -59,14 +61,40 @@ class BlocklistManager @Inject constructor(
     }
 
     private fun matchesAny(host: String, domains: Set<String>): Boolean {
+        if (domains.isEmpty()) return false
         return domains.any { d -> host == d || host.endsWith(".$d") }
     }
 
-    private fun matchesKeyword(host: String, keywords: Set<String>): Boolean {
-        return keywords.any { k -> host.contains(k) }
+    private fun matchesKeywordBoundary(
+        host: String,
+        keywords: Set<String>,
+        allowSubstring: Boolean
+    ): Boolean {
+        if (keywords.isEmpty()) return false
+        if (allowSubstring) {
+            return keywords.any { k -> host.contains(k) }
+        }
+        val tokens = host.split('.', '-', '_').filter { it.isNotBlank() }
+        return keywords.any { k -> tokens.any { token -> token == k } }
     }
 
-    private fun normalize(value: String): String = value.trim().lowercase().removeSuffix(".")
+    private fun normalize(value: String): String =
+        value.trim()
+            .lowercase()
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .substringBefore("/")
+            .removePrefix("www.")
+            .removeSuffix(".")
 
     enum class BlockReason { CUSTOM_DOMAIN, CUSTOM_KEYWORD, ADULT_DOMAIN, ADULT_KEYWORD }
+
+    companion object {
+        /** Pure helper exposed for unit tests. */
+        internal fun matchesDefaultAdultKeyword(host: String, keywords: Set<String>): Boolean {
+            val h = host.trim().lowercase().removeSuffix(".")
+            val tokens = h.split('.', '-', '_').filter { it.isNotBlank() }
+            return keywords.any { k -> tokens.any { token -> token == k } }
+        }
+    }
 }

@@ -48,16 +48,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.focuslock.presentation.ui.components.BrandMark
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
 import com.focuslock.presentation.ui.components.FocusButton
 import com.focuslock.presentation.ui.components.FocusButtonVariant
 import com.focuslock.presentation.ui.components.FocusCard
+import com.focuslock.presentation.ui.components.FocusSpacing
 import com.focuslock.presentation.ui.components.ProgressTrack
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
@@ -104,21 +105,21 @@ fun OnboardingScreen(onFinished: () -> Unit) {
             ),
             PermissionPage(
                 title = "Accessibility service",
-                description = "Detects the foreground app and shows the lock screen when a blocked app opens. Never reads your content.",
+                description = "Detects the foreground app and blocks distractions when a rule is active. Never reads private content.",
                 actionLabel = "Open accessibility settings",
                 icon = Icons.Rounded.AccessibilityNew,
                 action = { ctx -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             ),
             PermissionPage(
                 title = "Usage access",
-                description = "Supports reliable foreground detection and on-device focus insights. Data stays strictly on this phone.",
+                description = "Enforces daily app time caps and on-device focus insights. Data stays strictly on this phone.",
                 actionLabel = "Open usage access",
                 icon = Icons.Rounded.Schedule,
                 action = { ctx -> ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
             ),
             PermissionPage(
                 title = "Display over apps",
-                description = "Allows Focus Lock to show the full-screen lock when a blocked app or website is opened.",
+                description = "Allows Focus Lock to show the mindful pause and lock screens when needed.",
                 actionLabel = "Open overlay permission",
                 icon = Icons.Rounded.Layers,
                 action = { ctx ->
@@ -135,7 +136,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
             ),
             PermissionPage(
                 title = "Device admin",
-                description = "Optional but recommended. Prevents uninstalling Focus Lock during active protection. Removable in your unlock window.",
+                description = "Optional but recommended. Prevents uninstalling Focus Lock outside your monthly pass.",
                 actionLabel = "Enable device admin",
                 icon = Icons.Rounded.Shield,
                 action = { ctx ->
@@ -149,7 +150,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
             ),
             PermissionPage(
                 title = "Battery optimization",
-                description = "Exempt Focus Lock so geofencing and blocking stay alive in the background (Xiaomi, Oppo, Vivo).",
+                description = "Exempt Focus Lock so geofencing and blocking stay alive in the background.",
                 actionLabel = "Open battery settings",
                 icon = Icons.Rounded.BatteryChargingFull,
                 action = { ctx ->
@@ -162,7 +163,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
             ),
             PermissionPage(
                 title = "Notifications",
-                description = "Alerts for rule activations, streak milestones, and weekly focus summaries.",
+                description = "Alerts for rule activations, streak milestones, and protection status.",
                 actionLabel = "Grant notifications",
                 icon = Icons.Rounded.Notifications,
                 action = {
@@ -178,7 +179,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     val targetProgress = (pageIndex.intValue + 1).toFloat() / pages.size
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(320),
+        animationSpec = tween(300),
         label = "onboardingProgress"
     )
 
@@ -188,7 +189,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 22.dp)
+                .padding(horizontal = FocusSpacing.ScreenHorizontal)
                 .padding(top = 14.dp, bottom = 14.dp)
         ) {
             Column(
@@ -197,16 +198,17 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                     .verticalScroll(rememberScrollState())
             ) {
                 BrandMark()
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(28.dp))
 
                 Eyebrow("Setup")
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Make room\nfor focus.",
+                    text = "Make room for focus.",
                     style = MaterialTheme.typography.displaySmall,
                     color = P.ink
                 )
                 Spacer(Modifier.height(8.dp))
+                // Exact text asserted by scripts/emulator-smoke-test.sh
                 Text(
                     text = "A few permissions help Focus Lock work reliably. Everything stays on your device.",
                     style = MaterialTheme.typography.bodyLarge,
@@ -220,26 +222,27 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 ) {
                     Text(
                         text = "STEP ${pageIndex.intValue + 1} OF ${pages.size}",
-                        style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 1.2.sp),
+                        style = MaterialTheme.typography.labelSmall.tabular(),
                         color = P.muted
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "${(targetProgress * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = P.ink
+                        color = P.accentDeep
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                ProgressTrack(progress = animatedProgress, fillColor = P.ink)
+                ProgressTrack(progress = animatedProgress, fillColor = P.accent, height = 5.dp)
 
                 Spacer(Modifier.height(20.dp))
-                FocusCard(cornerRadius = 26.dp, contentPadding = 20.dp) {
+                FocusCard(cornerRadius = 22.dp, contentPadding = 20.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .background(P.hero, RoundedCornerShape(13.dp)),
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(P.accentSoft),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -268,33 +271,34 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                     FocusButton(
                         text = page.actionLabel,
                         onClick = { page.action(context) },
-                        variant = FocusButtonVariant.Secondary,
-                        showArrow = false
+                        variant = FocusButtonVariant.Secondary
                     )
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "You can change these later in Android Settings.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.muted.copy(alpha = 0.8f)
-                )
             }
 
-            Spacer(Modifier.height(12.dp))
-            FocusButton(
-                text = if (pageIndex.intValue == pages.lastIndex) "Get started" else "Continue",
-                onClick = {
-                    if (pageIndex.intValue == pages.lastIndex) onFinished()
-                    else pageIndex.intValue++
-                }
-            )
-            if (pageIndex.intValue < pages.lastIndex) {
-                TextButton(
-                    onClick = { pageIndex.intValue++ },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Skip for now", color = P.muted)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Exact button labels asserted by scripts/emulator-smoke-test.sh
+                FocusButton(
+                    text = if (pageIndex.intValue == pages.lastIndex) "Get started" else "Continue",
+                    onClick = {
+                        if (pageIndex.intValue < pages.lastIndex) {
+                            pageIndex.intValue += 1
+                        } else {
+                            onFinished()
+                        }
+                    },
+                    variant = FocusButtonVariant.Accent
+                )
+                if (pageIndex.intValue > 0) {
+                    TextButton(
+                        onClick = { pageIndex.intValue -= 1 },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text("Back", color = P.muted)
+                    }
                 }
             }
         }

@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -87,6 +87,7 @@ fun MapPickerScreen(
     var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
     var radius by remember { mutableIntStateOf(initialRadius.coerceIn(10, 500)) }
     var locating by remember { mutableStateOf(false) }
+    var fixAccuracy by remember { mutableStateOf<Float?>(null) }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -106,6 +107,7 @@ fun MapPickerScreen(
         OsmMapController(context, lat, lng, radius) { newLat, newLng ->
             lat = newLat
             lng = newLng
+            fixAccuracy = null
         }
     }
 
@@ -129,13 +131,16 @@ fun MapPickerScreen(
         }
         locating = true
         val fused = LocationServices.getFusedLocationProviderClient(context)
-        fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+        val token = com.google.android.gms.tasks.CancellationTokenSource().token
+        fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token)
             .addOnSuccessListener { loc ->
                 locating = false
-                if (loc != null) {
+                if (loc != null && !com.focuslock.service.location.LocationStateRefresher.isMock(loc)) {
                     lat = loc.latitude
                     lng = loc.longitude
+                    fixAccuracy = loc.accuracy.takeIf { it > 0f }
                     controller.moveTo(loc.latitude, loc.longitude)
+                    controller.mapView.controller.setZoom(18.0)
                 }
             }
             .addOnFailureListener { locating = false }
@@ -168,7 +173,7 @@ fun MapPickerScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             CircleIconButton(
-                icon = Icons.Rounded.ArrowBack,
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack
             )
@@ -250,8 +255,14 @@ fun MapPickerScreen(
                                 color = P.ink
                             )
                             Text(
-                                text = "${"%.5f".format(lat)}, ${"%.5f".format(lng)}",
-                                color = P.muted,
+                                text = buildString {
+                                    append("${"%.5f".format(lat)}, ${"%.5f".format(lng)}")
+                                    fixAccuracy?.let { acc ->
+                                        append(" · ")
+                                        append(com.focuslock.service.location.LocationStateRefresher.accuracyQualityLabel(acc))
+                                    }
+                                },
+                                color = if (fixAccuracy != null && fixAccuracy!! <= 15f) P.accentDeep else P.muted,
                                 style = MaterialTheme.typography.bodySmall.tabular()
                             )
                         }
@@ -317,14 +328,14 @@ private class OsmMapController(
         mapView = MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
-            setBuiltInZoomControls(false)
+            zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(15.0)
             controller.setCenter(center)
         }
 
         radiusPolygon = Polygon(mapView).apply {
-            fillPaint.color = 0x33C8F25A
-            outlinePaint.color = 0xFFC8F25A.toInt()
+            fillPaint.color = 0x2E1B7F56
+            outlinePaint.color = 0xFF1B7F56.toInt()
             outlinePaint.strokeWidth = 4f
             setPoints(circlePoints(center, radiusMeters))
         }

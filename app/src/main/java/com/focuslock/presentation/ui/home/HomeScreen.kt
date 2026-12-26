@@ -2,10 +2,7 @@ package com.focuslock.presentation.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
@@ -42,14 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -58,20 +51,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.domain.model.Rule
+import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.presentation.ui.components.BrandMark
 import com.focuslock.presentation.ui.components.CompactButton
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
-import com.focuslock.presentation.ui.components.FocusButton
 import com.focuslock.presentation.ui.components.FocusCard
+import com.focuslock.presentation.ui.components.FocusChip
+import com.focuslock.presentation.ui.components.FocusSpacing
+import com.focuslock.presentation.ui.components.GroupedSection
 import com.focuslock.presentation.ui.components.Hairline
-import com.focuslock.presentation.ui.components.InkCard
-import com.focuslock.presentation.ui.components.SectionHeading
+import com.focuslock.presentation.ui.components.LargeProgressRing
 import com.focuslock.presentation.ui.components.StatusPill
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.HomeViewModel
 import com.focuslock.util.PermissionUtils
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -89,28 +85,34 @@ fun HomeScreen(
     var accessibilityOn by remember {
         mutableStateOf(PermissionUtils.isAccessibilityEnabled(context))
     }
+    var hasBgLocation by remember {
+        mutableStateOf(PermissionUtils.hasBackgroundLocation(context))
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOn = PermissionUtils.isAccessibilityEnabled(context)
+                hasBgLocation = PermissionUtils.hasBackgroundLocation(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val needsLocation = state.activeRules.any { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+    val needsAttention = !accessibilityOn || (needsLocation && !hasBgLocation)
+
     val greeting = remember {
         when (LocalTime.now().hour) {
-            in 5..11 -> "Good morning."
-            in 12..16 -> "Good afternoon."
-            else -> "Good evening."
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            else -> "Good evening"
         }
     }
     val dateLine = remember {
-        java.time.LocalDate.now()
-            .format(DateTimeFormatter.ofPattern("EEE · d MMM", Locale.ENGLISH))
-            .uppercase(Locale.ENGLISH)
+        LocalDate.now()
+            .format(DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.ENGLISH))
     }
 
     FocusBackground {
@@ -119,465 +121,433 @@ fun HomeScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 36.dp)
+                .padding(horizontal = FocusSpacing.ScreenHorizontal)
+                .padding(top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Top bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 BrandMark()
+                val liveAllowlist = state.activeRules.firstOrNull { rule ->
+                    rule.ruleMode == com.focuslock.domain.model.RuleMode.ALLOWLIST &&
+                        rule.schedule.isActiveNow() &&
+                        (rule.triggerType == RuleTriggerType.SCHEDULE_ONLY || rule.id in state.locationActiveIds)
+                }
                 StatusPill(
-                    text = if (state.isFocusActive) "Focus on" else "Ready",
+                    text = when {
+                        liveAllowlist != null -> "Study · ${liveAllowlist.blockedAppPackages.size} open"
+                        state.isFocusActive -> "Focus on"
+                        else -> "Standby"
+                    },
                     active = state.isFocusActive
                 )
             }
 
-            Spacer(Modifier.height(30.dp))
-            Eyebrow(dateLine)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = greeting,
-                style = MaterialTheme.typography.displaySmall,
-                color = P.ink
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (state.isFocusActive) {
-                    "Quiet mode is active. Stay with what matters."
-                } else {
-                    "A little less noise. A little more clarity."
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = P.muted,
-                modifier = Modifier.fillMaxWidth(0.88f)
-            )
-
-            Spacer(Modifier.height(22.dp))
-            StreakHero(
-                streakDays = state.streakDays,
-                isFocusActive = state.isFocusActive
-            )
-
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                QuickMetricCard(
-                    title = "Next unlock",
-                    value = state.nextUnlockCountdown,
-                    caption = state.settings.getUnlockWindowDisplay(),
-                    icon = Icons.Rounded.Schedule,
-                    modifier = Modifier.weight(1f)
+            // Quiet greeting
+            Column(modifier = Modifier.padding(top = 6.dp)) {
+                Text(
+                    text = dateLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = P.muted
                 )
-                QuickMetricCard(
-                    title = "Your rules",
-                    value = "${state.activeRules.size}",
-                    caption = if (state.activeRules.size == 1) "enabled place" else "enabled places",
-                    icon = Icons.Rounded.Place,
-                    modifier = Modifier.weight(1f)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = greeting,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = P.ink
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            ProtectionStrip(
-                accessibilityOn = accessibilityOn,
-                hasRules = state.activeRules.isNotEmpty(),
-                onClick = onOpenSettings
+            // Primary Hero Card: Streak + live stats in one serene surface
+            StreakSummaryCard(
+                streakDays = state.streakDays,
+                isFocusActive = state.isFocusActive,
+                nextUnlockCountdown = state.nextUnlockCountdown,
+                unlockWindowDisplay = state.settings.getUnlockWindowDisplay(),
+                activeRuleCount = state.activeRuleCount,
+                totalEnabledRules = state.activeRules.size
             )
 
-            Spacer(Modifier.height(28.dp))
-            SectionHeading(
-                title = "Your places",
-                index = "01",
-                action = {
-                    CompactButton(
-                        text = "New",
-                        onClick = onAddRule,
-                        icon = Icons.Rounded.Add,
-                        dark = true
-                    )
-                }
+            // Consolidated Deep Focus Sprint control (synced with Quick Settings Tile)
+            DeepFocusCard(
+                remainingMinutes = state.quickFocusRemainingMin,
+                selectedMinutes = state.quickFocusMinutes,
+                onStart = viewModel::startQuickFocus,
+                onStop = viewModel::stopQuickFocus
             )
-            Spacer(Modifier.height(12.dp))
 
-            if (state.activeRules.isEmpty()) {
-                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
+            // Conditional alert — hidden completely when everything is healthy
+            if (needsAttention) {
+                FocusCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = 14.dp,
+                    containerColor = P.warnSoft,
+                    borderColor = P.warn.copy(alpha = 0.25f),
+                    onClick = onOpenSettings
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .background(P.accentSoft, RoundedCornerShape(13.dp)),
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(P.warn.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Place,
+                                imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
-                                tint = P.accentDeep,
-                                modifier = Modifier.size(20.dp)
+                                tint = P.warn,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "No places yet",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Protection needs attention",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = P.ink
                             )
-                            Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Add your first place where focus takes over.",
+                                text = when {
+                                    !accessibilityOn && needsLocation && !hasBgLocation -> "Enable Accessibility & background location"
+                                    !accessibilityOn -> "Enable Accessibility to block apps"
+                                    else -> "Allow background location for place rules"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = P.muted
+                                color = P.warn
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = P.warn,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Clean grouped rules preview with a single New CTA
+            GroupedSection(
+                title = "Your rules",
+                trailing = {
+                    CompactButton(
+                        text = "New",
+                        icon = Icons.Rounded.Add,
+                        accent = true,
+                        onClick = onAddRule
+                    )
+                }
+            ) {
+                if (state.activeRules.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No active rules yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = P.ink
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Create a place or schedule-only rule to quiet distractions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                    }
+                } else {
+                    val preview = state.activeRules.take(3)
+                    preview.forEachIndexed { idx, rule ->
+                        if (idx > 0) Hairline(modifier = Modifier.padding(start = 52.dp, end = 16.dp))
+                        val isRuleLive = when (rule.triggerType) {
+                            RuleTriggerType.SCHEDULE_ONLY -> rule.schedule.isActiveNow()
+                            RuleTriggerType.LOCATION_OR_WIFI -> rule.id in state.locationActiveIds && rule.schedule.isActiveNow()
+                        }
+                        HomeRuleRow(
+                            rule = rule,
+                            isLive = isRuleLive || state.quickFocusRemainingMin > 0,
+                            onClick = onOpenRules
+                        )
+                    }
+                    if (state.activeRules.size > 3) {
+                        Hairline(modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenRules)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "View all ${state.activeRules.size} rules",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = P.accent
                             )
                         }
                     }
                 }
-            } else {
-                RulesPreview(
-                    rules = state.activeRules.take(3),
-                    onOpenRules = onOpenRules
-                )
             }
-
-            Spacer(Modifier.height(18.dp))
-            FocusButton(
-                text = "Create a focus place",
-                onClick = onAddRule,
-                leadingIcon = Icons.Rounded.Add
-            )
-
-            Spacer(Modifier.height(22.dp))
-            Text(
-                text = "ON-DEVICE  ·  NO ACCOUNT  ·  NO TRACKING",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                color = P.muted.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }
 
 @Composable
-private fun StreakHero(
+private fun StreakSummaryCard(
     streakDays: Int,
-    isFocusActive: Boolean
+    isFocusActive: Boolean,
+    nextUnlockCountdown: String,
+    unlockWindowDisplay: String,
+    activeRuleCount: Int,
+    totalEnabledRules: Int
 ) {
-    val progress = when {
-        streakDays <= 0 -> 0f
-        streakDays % 30 == 0 -> 1f
-        else -> (streakDays % 30) / 30f
-    }
-    InkCard(cornerRadius = 28.dp, contentPadding = 22.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Eyebrow("Current streak", color = P.heroMuted)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .background(if (isFocusActive) P.accent else P.heroMuted, CircleShape)
-                )
-                Text(
-                    text = if (isFocusActive) "PROTECTED" else "STANDBY",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
-                    color = if (isFocusActive) P.accent else P.heroMuted
-                )
-            }
-        }
-        Spacer(Modifier.height(18.dp))
+    val progress by animateFloatAsState(
+        targetValue = (streakDays.coerceAtMost(30) / 30f).coerceAtLeast(if (isFocusActive) 0.06f else 0f),
+        animationSpec = tween(550),
+        label = "streakProgress"
+    )
+    FocusCard(cornerRadius = 22.dp, contentPadding = 20.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                // Preserved verbatim for CI emulator smoke test ("CURRENT STREAK").
+                Eyebrow("Current streak")
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "$streakDays",
-                        style = MaterialTheme.typography.displayLarge
-                            .tabular()
-                            .copy(fontSize = 72.sp, lineHeight = 68.sp),
-                        color = P.onHero
+                        style = MaterialTheme.typography.displayLarge.tabular(),
+                        color = P.ink
                     )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (streakDays == 1) "day" else "days",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = P.heroMuted,
-                        modifier = Modifier.padding(start = 9.dp, bottom = 10.dp)
+                        style = MaterialTheme.typography.titleMedium,
+                        color = P.muted,
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (streakDays <= 0) {
-                        "Today can be day one. Start small."
+                    text = if (isFocusActive) {
+                        "Shield active — stay with what matters."
                     } else {
-                        "Noise kept out for $streakDays ${if (streakDays == 1) "day" else "days"} straight."
+                        "Calm, distraction-free consistency."
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = P.heroMuted,
-                    modifier = Modifier.fillMaxWidth(0.95f)
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isFocusActive) P.accentDeep else P.muted
                 )
             }
             Spacer(Modifier.width(12.dp))
-            StreakRing(progress = progress)
+            LargeProgressRing(
+                progress = progress,
+                size = 72.dp,
+                strokeWidth = 6.dp,
+                trackColor = P.canvasAlt,
+                indicatorColor = if (isFocusActive) P.accent else P.accent.copy(alpha = 0.55f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (isFocusActive) P.accent else P.mutedLight)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Hairline()
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Next unlock", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = nextUnlockCountdown,
+                    style = MaterialTheme.typography.titleLarge.tabular(),
+                    color = P.ink
+                )
+                Text(
+                    text = unlockWindowDisplay,
+                    style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 11.5.sp),
+                    color = P.mutedLight
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(46.dp)
+                    .background(P.lineSoft)
+                    .align(Alignment.CenterVertically)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Active now", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "$activeRuleCount / $totalEnabledRules",
+                    style = MaterialTheme.typography.titleLarge.tabular(),
+                    color = if (activeRuleCount > 0) P.accent else P.ink
+                )
+                Text(
+                    text = if (totalEnabledRules == 1) "enabled rule" else "enabled rules",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = P.mutedLight
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StreakRing(progress: Float) {
-    val animated by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(850),
-        label = "streakRing"
-    )
-    val trackColor = P.onHero.copy(alpha = 0.14f)
-    val accentColor = P.accent
-    Box(
-        modifier = Modifier.size(86.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 5.dp.toPx()
-            val inset = stroke / 2
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            drawArc(
-                color = trackColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = accentColor,
-                startAngle = -90f,
-                sweepAngle = 360f * animated,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = stroke, cap = StrokeCap.Round)
-            )
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Rounded.LocalFireDepartment,
-                contentDescription = null,
-                tint = P.accent,
-                modifier = Modifier.size(21.dp)
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = "30D",
-                style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 0.8.sp),
-                color = P.heroMuted
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickMetricCard(
-    title: String,
-    value: String,
-    caption: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier
+private fun DeepFocusCard(
+    remainingMinutes: Int,
+    selectedMinutes: Int,
+    onStart: (Int) -> Unit,
+    onStop: () -> Unit
 ) {
+    val active = remainingMinutes > 0
     FocusCard(
-        modifier = modifier.height(136.dp),
-        cornerRadius = 24.dp,
-        contentPadding = 16.dp
+        cornerRadius = 20.dp,
+        contentPadding = 16.dp,
+        containerColor = if (active) P.accentSoft else P.surface,
+        borderColor = if (active) P.accent.copy(alpha = 0.3f) else P.line
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (active) P.accent else P.accentSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = if (active) P.accentOn else P.accent,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (active) "Deep Focus · ${remainingMinutes}m left" else "Deep Focus",
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = if (active) P.accentDeep else P.ink
+                )
+                Text(
+                    text = if (active) {
+                        "All rule apps blocked everywhere."
+                    } else {
+                        "Quick sprint — synced with Quick Settings."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (active) P.accentDeep.copy(alpha = 0.8f) else P.muted
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(25, 50, 90).forEach { mins ->
+                FocusChip(
+                    text = "${mins}m",
+                    selected = active && selectedMinutes == mins,
+                    onClick = { onStart(mins) }
+                )
+            }
+            if (active) {
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onStop),
+                    shape = RoundedCornerShape(10.dp),
+                    color = P.surface,
+                    tonalElevation = 0.dp
+                ) {
+                    Text(
+                        text = "Stop",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = P.danger,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeRuleRow(
+    rule: Rule,
+    isLive: Boolean,
+    onClick: () -> Unit
+) {
+    val isScheduleOnly = rule.triggerType == RuleTriggerType.SCHEDULE_ONLY
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(34.dp)
-                .background(P.canvasAlt, RoundedCornerShape(10.dp)),
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isLive) P.accentSoft else P.canvasAlt),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = if (isScheduleOnly) Icons.Rounded.Schedule else Icons.Rounded.Place,
                 contentDescription = null,
-                tint = P.ink,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        Eyebrow(title, color = P.muted)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall.tabular(),
-            color = P.ink,
-            maxLines = 1
-        )
-        Text(
-            text = caption,
-            style = MaterialTheme.typography.bodySmall.tabular(),
-            color = P.muted,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ProtectionStrip(
-    accessibilityOn: Boolean,
-    hasRules: Boolean,
-    onClick: () -> Unit
-) {
-    val container = if (!accessibilityOn) P.dangerSoft else P.accentSoft
-    val borderColor = if (!accessibilityOn) P.danger.copy(alpha = 0.25f) else P.accentDeep.copy(alpha = 0.14f)
-    val title = when {
-        !accessibilityOn -> "Protection needs a tap"
-        hasRules -> "Protection is active"
-        else -> "Ready for your first rule"
-    }
-    val body = when {
-        !accessibilityOn -> "Accessibility is off. Enable it so blocked apps stay locked."
-        hasRules -> "App blocking is live and watching your places quietly."
-        else -> "Blocking is ready. Add a place to put it to work."
-    }
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = container,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .background(P.hero, RoundedCornerShape(13.dp))
-                    .border(1.dp, P.heroLine, RoundedCornerShape(13.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = if (accessibilityOn) P.accent else P.onHero,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = P.ink,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = P.inkSoft
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = "Open settings",
-                tint = P.inkSoft
-            )
-        }
-    }
-}
-
-@Composable
-private fun RulesPreview(rules: List<Rule>, onOpenRules: () -> Unit) {
-    FocusCard(cornerRadius = 24.dp, contentPadding = 0.dp) {
-        rules.forEachIndexed { index, rule ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenRules)
-                    .padding(horizontal = 18.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)
-            ) {
-                Text(
-                    text = (index + 1).toString().padStart(2, '0'),
-                    style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = P.mutedLight
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = rule.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = P.ink,
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = buildString {
-                            append("${rule.radiusMeters} m")
-                            if (rule.blockedAppPackages.isNotEmpty()) {
-                                append("  ·  ${rule.blockedAppPackages.size} apps")
-                            }
-                            append("  ·  ${rule.schedule.getDisplayString()}")
-                        },
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = P.muted,
-                        maxLines = 1
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .background(P.accent, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = P.hero,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-            if (index != rules.lastIndex) {
-                Hairline(modifier = Modifier.padding(horizontal = 18.dp))
-            }
-        }
-        Hairline()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenRules)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Manage all rules",
-                style = MaterialTheme.typography.labelMedium,
-                color = P.inkSoft,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = P.muted,
+                tint = if (isLive) P.accent else P.muted,
                 modifier = Modifier.size(18.dp)
             )
         }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = rule.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = P.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${rule.blockedAppPackages.size} apps · ${rule.schedule.getDisplayString()}",
+                style = MaterialTheme.typography.bodySmall,
+                color = P.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        StatusPill(
+            text = if (isLive) "Live" else if (isScheduleOnly) "Schedule" else "Ready",
+            active = isLive
+        )
     }
 }

@@ -5,9 +5,11 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.focuslock.data.repository.RuleRepository
+import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.service.blocking.BlockingStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -33,59 +35,87 @@ class WifiTriggerMonitor @Inject constructor(
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
+        val cb = buildCallback()
         runCatching {
-            cm.registerNetworkCallback(request, callback)
+            cm.registerNetworkCallback(request, cb)
             registered = true
             Timber.i("WifiTriggerMonitor started")
         }.onFailure { Timber.e(it, "Failed to register wifi callback") }
     }
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            evaluateWifi()
-        }
+    private fun buildCallback(): ConnectivityManager.NetworkCallback {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) {
+                    evaluateWifi()
+                }
 
-        override fun onLost(network: Network) {
-            scope.launch { clearWifiRules() }
-        }
+                override fun onLost(network: Network) {
+                    // Re-evaluate against whatever Wi-Fi is still connected instead of blindly wiping all.
+                    evaluateWifi()
+                }
 
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            evaluateWifi()
-        }
-    }
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val info = networkCapabilities.transportInfo as? WifiInfo
+                    evaluateWifi(extractCleanSsid(info))
+                }
+            }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    evaluateWifi()
+                }
 
-    fun evaluateWifi() {
-        scope.launch {
-            val ssid = getCurrentSsid() ?: return@launch
-            val rules = runCatching { ruleRepository.getEnabledRulesSync() }.getOrDefault(emptyList())
-            rules.forEach { rule ->
-                val ruleSsid = rule.wifiSsid?.trim()?.removeSurrounding("\"")
-                if (!ruleSsid.isNullOrBlank() && ruleSsid.equals(ssid, ignoreCase = true)) {
-                    blockingStateStore.setLocationActive(rule.id, true)
-                    Timber.i("Rule activated by WiFi SSID match: ${rule.name}")
+                override fun onLost(network: Network) {
+                    evaluateWifi()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    evaluateWifi()
                 }
             }
         }
     }
 
-    private suspend fun clearWifiRules() {
-        val rules = runCatching { ruleRepository.getEnabledRulesSync() }.getOrDefault(emptyList())
-        rules.forEach { rule ->
-            if (!rule.wifiSsid.isNullOrBlank()) {
-                // Only clear WiFi-activated rules; geofence may re-activate if still inside.
-                // Phase 3 simplification: clear and let geofence reassert on next event.
-                blockingStateStore.setLocationActive(rule.id, false)
+    fun evaluateWifi(explicitSsid: String? = null) {
+        scope.launch {
+            val ssid = explicitSsid ?: getCurrentSsid()
+            val rules = runCatching { ruleRepository.getEnabledRulesSync() }
+                .getOrDefault(emptyList())
+                .filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+
+            val matchingIds = mutableSetOf<String>()
+            if (!ssid.isNullOrBlank()) {
+                rules.forEach { rule ->
+                    val ruleSsid = rule.wifiSsid?.trim()?.removeSurrounding("\"")
+                    if (!ruleSsid.isNullOrBlank() && ruleSsid.equals(ssid, ignoreCase = true)) {
+                        matchingIds.add(rule.id)
+                        blockingStateStore.setWifiActive(rule.id, true)
+                        Timber.i("Rule activated by WiFi SSID match: ${rule.name}")
+                    }
+                }
             }
+            // Clear ONLY Wi-Fi triggers that no longer match; active geofence triggers stay untouched.
+            blockingStateStore.clearAllWifiExcept(matchingIds)
         }
+    }
+
+    private fun extractCleanSsid(info: WifiInfo?): String? {
+        val raw = info?.ssid?.removeSurrounding("\"") ?: return null
+        return if (raw.isBlank() || raw == "<unknown ssid>") null else raw
     }
 
     @Suppress("DEPRECATION")
     private fun getCurrentSsid(): String? {
         return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                val modern = extractCleanSsid(caps?.transportInfo as? WifiInfo)
+                if (modern != null) return modern
+            }
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val info = wifiManager.connectionInfo ?: return null
-            val ssid = info.ssid?.removeSurrounding("\"")
-            if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") null else ssid
+            extractCleanSsid(wifiManager.connectionInfo)
         } catch (t: Throwable) {
             Timber.w(t, "Failed to read SSID")
             null

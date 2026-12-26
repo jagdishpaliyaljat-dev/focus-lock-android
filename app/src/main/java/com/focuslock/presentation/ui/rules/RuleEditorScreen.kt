@@ -28,8 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.domain.model.WeekDay
 import com.focuslock.presentation.ui.components.CircleIconButton
 import com.focuslock.presentation.ui.components.CompactButton
@@ -94,6 +95,7 @@ fun RuleEditorScreen(
     var pickingStartTime by remember { mutableStateOf(false) }
     var pickingEndTime by remember { mutableStateOf(false) }
     var domainInput by rememberSaveable(ruleId) { mutableStateOf("") }
+    var keywordInput by rememberSaveable(ruleId) { mutableStateOf("") }
     var packageInput by rememberSaveable(ruleId) { mutableStateOf("") }
 
     LaunchedEffect(ruleId) { viewModel.load(ruleId) }
@@ -103,6 +105,7 @@ fun RuleEditorScreen(
     LaunchedEffect(state.id) {
         if (state.id != null) {
             domainInput = state.blockedDomains.joinToString(", ")
+            keywordInput = state.blockedKeywords.joinToString(", ")
             packageInput = state.blockedApps.joinToString(", ")
         }
     }
@@ -123,16 +126,16 @@ fun RuleEditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CircleIconButton(
-                    icon = Icons.Rounded.ArrowBack,
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
                     onClick = onBack
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Eyebrow(if (ruleId == null) "New place" else "Edit place")
+                    Eyebrow(if (ruleId == null) "New rule" else "Edit rule")
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (ruleId == null) "Set the boundary" else "Refine the boundary",
+                        text = if (ruleId == null) "Create boundary" else "Refine boundary",
                         style = MaterialTheme.typography.headlineSmall,
                         color = P.ink
                     )
@@ -147,118 +150,168 @@ fun RuleEditorScreen(
                     .padding(horizontal = 20.dp)
                     .padding(top = 8.dp, bottom = 24.dp)
             ) {
-                SectionHeading(title = "The place", index = "01")
-                Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
+                SectionHeading(title = "Trigger")
+                Spacer(Modifier.height(8.dp))
+                FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
                     FocusTextField(
                         value = state.name,
                         onValueChange = viewModel::updateName,
-                        label = "Name this place",
-                        placeholder = "Work, Library, Home…"
+                        label = "Rule name",
+                        placeholder = "Work, Library, Sleep Focus…"
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .background(
-                                    color = if (hasLocation) P.accentSoft else P.canvasAlt,
-                                    shape = RoundedCornerShape(12.dp)
-                                ),
-                            contentAlignment = Alignment.Center
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Where does it apply?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = P.inkSoft
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    com.focuslock.presentation.ui.components.SegmentedBar(
+                        options = listOf(
+                            RuleTriggerType.LOCATION_OR_WIFI to "Place / Wi-Fi",
+                            RuleTriggerType.SCHEDULE_ONLY to "Anywhere"
+                        ),
+                        selected = state.triggerType,
+                        onSelect = viewModel::updateTriggerType
+                    )
+                    if (state.triggerType == RuleTriggerType.LOCATION_OR_WIFI) {
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocationOn,
-                                contentDescription = null,
-                                tint = if (hasLocation) P.accentDeep else P.muted,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(11.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (hasLocation) "Location set" else "No location yet",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = P.ink
-                            )
-                            Text(
-                                text = if (hasLocation) {
-                                    "${"%.5f".format(state.latitude.toDoubleOrNull() ?: 0.0)}, ${"%.5f".format(state.longitude.toDoubleOrNull() ?: 0.0)}"
-                                } else {
-                                    "Pick a point on the map."
-                                },
-                                style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = P.muted
-                            )
-                        }
-                        CompactButton(
-                            text = "Map",
-                            onClick = {
-                                onPickLocation(
-                                    state.latitude.toDoubleOrNull() ?: 0.0,
-                                    state.longitude.toDoubleOrNull() ?: 0.0,
-                                    state.radiusMeters.toIntOrNull() ?: 10
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .background(
+                                        color = if (hasLocation) P.accentSoft else P.canvasAlt,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = if (hasLocation) P.accentDeep else P.muted,
+                                    modifier = Modifier.size(19.dp)
                                 )
-                            },
-                            icon = Icons.Rounded.Map,
-                            dark = !hasLocation
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (hasLocation) "Location set" else "No location yet",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = P.ink
+                                )
+                                Text(
+                                    text = if (hasLocation) {
+                                        "${"%.5f".format(state.latitude.toDoubleOrNull() ?: 0.0)}, ${"%.5f".format(state.longitude.toDoubleOrNull() ?: 0.0)}"
+                                    } else {
+                                        "Pick a point on the map."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = P.muted
+                                )
+                            }
+                            CompactButton(
+                                text = "Map",
+                                onClick = {
+                                    onPickLocation(
+                                        state.latitude.toDoubleOrNull() ?: 0.0,
+                                        state.longitude.toDoubleOrNull() ?: 0.0,
+                                        state.radiusMeters.toIntOrNull() ?: 10
+                                    )
+                                },
+                                icon = Icons.Rounded.Map,
+                                dark = !hasLocation
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Hairline()
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Radius",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = P.inkSoft,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${state.radiusMeters} m",
+                                style = MaterialTheme.typography.titleSmall.tabular(),
+                                color = P.ink,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                                FocusChip(
+                                    text = "${option}m",
+                                    selected = state.radiusMeters == option.toString(),
+                                    onClick = { viewModel.updateRadius(option.toString()) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Minimum 10m. Smaller radius is stricter; GPS accuracy varies by signal.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                    } else {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Active everywhere during the schedule below — ideal for sleep or study windows with zero GPS battery drain.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.accentDeep
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
+                }
+
+                Spacer(Modifier.height(24.dp))
+                val isAllowlist = state.ruleMode == com.focuslock.domain.model.RuleMode.ALLOWLIST
+                SectionHeading(title = if (isAllowlist) "Allowed apps (Study Room)" else "What to block")
+                Spacer(Modifier.height(10.dp))
+                FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+                    Text(
+                        text = "Rule mode",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = P.inkSoft
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    com.focuslock.presentation.ui.components.SegmentedBar(
+                        options = listOf(
+                            com.focuslock.domain.model.RuleMode.BLOCKLIST to "Block selected",
+                            com.focuslock.domain.model.RuleMode.ALLOWLIST to "Allow only"
+                        ),
+                        selected = state.ruleMode,
+                        onSelect = viewModel::updateRuleMode
+                    )
+                    if (isAllowlist) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Study Room mode: ONLY the apps below open. Every other app stays locked. Phone, Emergency calls, Keyboard & safe Settings always stay accessible.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.accentDeep
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Hairline()
                     Spacer(Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Radius",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = P.inkSoft,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "${state.radiusMeters} m",
-                            style = MaterialTheme.typography.titleSmall.tabular(),
-                            color = P.ink,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(10, 25, 50, 100, 200, 500).forEach { option ->
-                            FocusChip(
-                                text = "${option}m",
-                                selected = state.radiusMeters == option.toString(),
-                                onClick = { viewModel.updateRadius(option.toString()) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Minimum 10m. Smaller radius is stricter; GPS accuracy varies by signal.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = P.muted
-                    )
-                }
-
-                Spacer(Modifier.height(24.dp))
-                SectionHeading(title = "What to block", index = "02")
-                Spacer(Modifier.height(10.dp))
-                FocusCard(cornerRadius = 24.dp, contentPadding = 18.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .background(P.accentSoft, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -272,15 +325,15 @@ fun RuleEditorScreen(
                         Spacer(Modifier.width(11.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Apps",
+                                text = if (isAllowlist) "Allowed apps" else "Blocked apps",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = P.ink
                             )
                             Text(
                                 text = if (state.blockedApps.isEmpty()) {
-                                    "Nothing selected yet"
+                                    if (isAllowlist) "Only phone & essential apps open" else "Nothing selected yet"
                                 } else {
-                                    "${state.blockedApps.size} selected"
+                                    if (isAllowlist) "${state.blockedApps.size} allowed" else "${state.blockedApps.size} blocked"
                                 },
                                 style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = P.muted
@@ -289,7 +342,7 @@ fun RuleEditorScreen(
                         CompactButton(
                             text = if (state.blockedApps.isEmpty()) "Choose" else "Change",
                             onClick = { onPickApps(state.blockedApps) },
-                            dark = state.blockedApps.isNotEmpty()
+                            accent = state.blockedApps.isNotEmpty()
                         )
                     }
                     if (appLabels.isNotEmpty()) {
@@ -527,6 +580,19 @@ fun RuleEditorScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             FocusTextField(
+                                value = keywordInput,
+                                onValueChange = {
+                                    keywordInput = it
+                                    viewModel.updateKeywords(it)
+                                },
+                                label = "Blocked URL keywords",
+                                placeholder = "reels, shorts, betting, casino",
+                                singleLine = false,
+                                minLines = 2,
+                                supportingText = "Optional. Local VPN blocks any domain containing these keywords."
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            FocusTextField(
                                 value = packageInput,
                                 onValueChange = {
                                     packageInput = it
@@ -540,6 +606,11 @@ fun RuleEditorScreen(
                             )
                         }
                     }
+                }
+
+                if (state.pendingNotice != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Notice(text = state.pendingNotice!!, tone = NoticeTone.Warm)
                 }
 
                 if (state.error != null) {

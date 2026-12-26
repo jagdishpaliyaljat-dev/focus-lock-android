@@ -10,6 +10,7 @@ import com.focuslock.domain.model.Settings
 import com.focuslock.receiver.DeviceAdminReceiver
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.PinHasher
 import com.focuslock.service.security.PolicyGuard
 import com.focuslock.service.security.SecurityStateStore
@@ -31,13 +32,69 @@ class SettingsViewModel @Inject constructor(
     private val securityStateStore: SecurityStateStore
 ) : ViewModel() {
 
-    /** Live count of rules whose location trigger and schedule are active. */
+    /** Live count of rules whose trigger and schedule are active. */
     val activeRuleCount = blockingStateStore.activeRuleCount
+
+    /** Live remaining minutes in Quick Focus session (0 if inactive). */
+    val quickFocusRemainingMin = blockingStateStore.quickFocusRemainingMin
+
+    /** Live anti-distraction feature toggles & daily usage limits. */
+    val focusModePrefs: StateFlow<FocusModePrefs> =
+        securityStateStore.focusModePrefsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FocusModePrefs())
 
     /** Live uninstall protection state (ON/OFF + once-per-month unlock quota). */
     val uninstallProtection: StateFlow<UninstallProtectionState> =
         securityStateStore.uninstallProtectionStateFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UninstallProtectionState())
+
+    fun setShortFormBlockerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setShortFormBlockerEnabled(enabled)
+            _message.value = if (enabled) "Reels & Shorts blocker enabled." else "Reels & Shorts blocker paused."
+        }
+    }
+
+    fun setNotificationShieldEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setNotificationShieldEnabled(enabled)
+            _message.value = if (enabled) "Notification Shield enabled." else "Notification Shield paused."
+        }
+    }
+
+    fun setMindfulPauseEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setMindfulPauseEnabled(enabled)
+            _message.value = if (enabled) "Mindful breathing pause enabled." else "Mindful breathing pause paused."
+        }
+    }
+
+    fun setDailyLimit(packageName: String, minutesPerDay: Int?) {
+        viewModelScope.launch {
+            securityStateStore.setDailyLimit(packageName, minutesPerDay)
+            _message.value = if (minutesPerDay == null || minutesPerDay <= 0) {
+                "Daily limit removed."
+            } else {
+                "Daily limit set to ${minutesPerDay}m/day."
+            }
+        }
+    }
+
+    fun startQuickFocus(minutes: Int) {
+        viewModelScope.launch {
+            securityStateStore.startQuickFocus(minutes)
+            blockingStateStore.refresh()
+            _message.value = "Deep Focus started for $minutes minutes."
+        }
+    }
+
+    fun stopQuickFocus() {
+        viewModelScope.launch {
+            securityStateStore.stopQuickFocus()
+            blockingStateStore.refresh()
+            _message.value = "Deep Focus session ended."
+        }
+    }
 
     fun enableUninstallProtection() {
         viewModelScope.launch {

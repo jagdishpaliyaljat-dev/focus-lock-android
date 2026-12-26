@@ -40,14 +40,21 @@ class GeofenceManager @Inject constructor(
                 .setRequestId(rule.id)
                 .setCircularRegion(rule.latitude, rule.longitude, rule.radiusMeters.toFloat())
                 .setExpirationDuration(Geofence.NEVER_EXPIRE)
-                .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
-                // Faster delivery matters for small radii (30-40m); default is minutes.
-                .setNotificationResponsiveness(30_000)
+                .setTransitionTypes(
+                    Geofence.GEOFENCE_TRANSITION_ENTER or
+                        Geofence.GEOFENCE_TRANSITION_DWELL or
+                        Geofence.GEOFENCE_TRANSITION_EXIT
+                )
+                .setLoiteringDelay(10_000)
+                // Faster delivery matters for small Study Room radii (10-50m).
+                .setNotificationResponsiveness(5_000)
                 .build()
         }
 
         val request = GeofencingRequest.Builder()
-            .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
+            .setInitialTrigger(
+                GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_DWELL
+            )
             .addGeofences(geofences)
             .build()
 

@@ -29,10 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,21 +55,17 @@ fun EmergencyUnlockScreen(
     viewModel: EmergencyUnlockViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var localSeconds by remember { mutableIntStateOf(600) }
-    var localStarted by remember { mutableStateOf(false) }
 
-    val started = state.started || localStarted
-    val secondsLeft = if (state.started) state.secondsLeft else localSeconds
-
-    LaunchedEffect(started, secondsLeft) {
-        if (started && secondsLeft > 0) {
-            delay(1000)
-            if (state.started) viewModel.tick() else localSeconds -= 1
+    LaunchedEffect(state.started, state.confirmed) {
+        while (state.started && !state.confirmed) {
+            viewModel.tick()
+            if (state.secondsLeft == 0) break
+            delay(500L)
         }
     }
 
     val remaining = remainingThisMonth ?: state.remaining
-    val warnTint = Color(0xFFFFB4AB)
+    val warnTint = P.heroDanger
 
     Box(
         modifier = Modifier
@@ -115,7 +107,7 @@ fun EmergencyUnlockScreen(
             }
 
             Text(
-                text = "Max 2 per month. Your reason is logged. A 10-minute wait gives you time to reconsider.",
+                text = "Max 1 per day and 2 per month. Type the commitment phrase and wait 10 minutes before unlocking.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = P.heroMuted
             )
@@ -138,14 +130,22 @@ fun EmergencyUnlockScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = "$remaining / 2",
+                            text = "$remaining / ${EmergencyUnlockViewModel.MAX_PER_MONTH}",
                             style = MaterialTheme.typography.titleSmall.tabular(),
-                            color = if (remaining > 0) P.accent else warnTint,
+                            color = if (remaining > 0 && !state.usedToday) P.heroAccent else warnTint,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
 
-                    Eyebrow("Reason", color = P.heroMuted)
+                    if (state.usedToday) {
+                        Text(
+                            text = "Already used today (limit: 1/day).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = warnTint
+                        )
+                    }
+
+                    Eyebrow("Reason (min 10 chars)", color = P.heroMuted)
                     BasicTextField(
                         value = state.reason,
                         onValueChange = viewModel::updateReason,
@@ -154,14 +154,45 @@ fun EmergencyUnlockScreen(
                             .background(P.hero.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                             .padding(14.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = P.onHero),
-                        cursorBrush = SolidColor(P.accent),
-                        minLines = 3,
-                        maxLines = 5,
+                        cursorBrush = SolidColor(P.heroAccent),
+                        minLines = 2,
+                        maxLines = 4,
                         decorationBox = { inner ->
                             Box {
                                 if (state.reason.isEmpty()) {
                                     Text(
                                         text = "Why do you need to unlock?",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = P.heroMuted.copy(alpha = 0.55f)
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+
+                    Eyebrow("Type exactly to confirm", color = P.heroMuted)
+                    Text(
+                        text = state.challengePhrase,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = P.heroAccent
+                    )
+                    BasicTextField(
+                        value = state.typedChallenge,
+                        onValueChange = viewModel::updateTypedChallenge,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(P.hero.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = P.onHero),
+                        cursorBrush = SolidColor(P.heroAccent),
+                        minLines = 1,
+                        maxLines = 2,
+                        decorationBox = { inner ->
+                            Box {
+                                if (state.typedChallenge.isEmpty()) {
+                                    Text(
+                                        text = "Type the phrase above exactly…",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = P.heroMuted.copy(alpha = 0.55f)
                                     )
@@ -181,14 +212,14 @@ fun EmergencyUnlockScreen(
                 }
             }
 
-            if (!started) {
+            if (!state.started) {
                 FocusButton(
                     text = "Start 10-minute wait",
-                    onClick = {
-                        viewModel.start()
-                        localStarted = true
-                    },
-                    enabled = state.reason.isNotBlank() && remaining > 0,
+                    onClick = { viewModel.start() },
+                    enabled = state.reason.trim().length >= 10 &&
+                        state.challengeMatches &&
+                        remaining > 0 &&
+                        !state.usedToday,
                     variant = FocusButtonVariant.Accent
                 )
             } else {
@@ -206,14 +237,14 @@ fun EmergencyUnlockScreen(
                     ) {
                         Eyebrow("Wait timer", color = P.heroMuted)
                         Spacer(Modifier.height(10.dp))
-                        val min = secondsLeft / 60
-                        val sec = secondsLeft % 60
+                        val min = state.secondsLeft / 60
+                        val sec = state.secondsLeft % 60
                         Text(
                             text = String.format("%02d:%02d", min, sec),
                             style = MaterialTheme.typography.displayMedium
                                 .tabular()
                                 .copy(fontSize = 58.sp, letterSpacing = (-1).sp),
-                            color = P.accent
+                            color = P.heroAccent
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -226,9 +257,9 @@ fun EmergencyUnlockScreen(
                 }
 
                 FocusButton(
-                    text = if (secondsLeft > 0) "Wait…" else "Confirm emergency unlock",
+                    text = if (state.secondsLeft > 0) "Wait…" else "Confirm emergency unlock",
                     onClick = { viewModel.confirm { onConfirm(state.reason) } },
-                    enabled = secondsLeft == 0 && !state.confirmed,
+                    enabled = state.secondsLeft == 0 && !state.confirmed,
                     variant = FocusButtonVariant.Accent
                 )
 
@@ -236,7 +267,7 @@ fun EmergencyUnlockScreen(
                     Text(
                         text = "Emergency unlock granted and logged.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = P.accent
+                        color = P.heroAccent
                     )
                 }
             }

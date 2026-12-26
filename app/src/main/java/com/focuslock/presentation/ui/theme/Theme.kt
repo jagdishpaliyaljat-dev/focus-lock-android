@@ -13,59 +13,62 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val QuietPaperColors = lightColorScheme(
-    primary = Ink,
-    onPrimary = Bone,
-    primaryContainer = Volt,
-    onPrimaryContainer = Ink,
-    secondary = Moss,
-    onSecondary = Bone,
-    secondaryContainer = VoltSoft,
-    onSecondaryContainer = Moss,
-    tertiary = Clay,
-    onTertiary = Paper,
-    background = Bone,
-    onBackground = Ink,
-    surface = Paper,
-    onSurface = Ink,
-    surfaceVariant = BoneDeep,
-    onSurfaceVariant = InkSoft,
-    outline = Line,
-    outlineVariant = LineSoft,
-    error = Clay,
-    onError = Paper,
-    errorContainer = ClaySoft,
-    onErrorContainer = Clay,
-    inverseSurface = Ink,
-    inverseOnSurface = Bone,
-    inversePrimary = Volt,
+private val WarmPaperScheme = lightColorScheme(
+    primary = EmeraldLight,
+    onPrimary = SurfaceWhite,
+    primaryContainer = EmeraldSoftLight,
+    onPrimaryContainer = EmeraldDeepLight,
+    secondary = Graphite,
+    onSecondary = Ivory,
+    secondaryContainer = IvoryAlt,
+    onSecondaryContainer = Graphite,
+    tertiary = OchreLight,
+    onTertiary = SurfaceWhite,
+    background = Ivory,
+    onBackground = Graphite,
+    surface = SurfaceWhite,
+    onSurface = Graphite,
+    surfaceVariant = IvoryAlt,
+    onSurfaceVariant = GraphiteSoft,
+    outline = HairlineLight,
+    outlineVariant = HairlineSoftLight,
+    error = CrimsonLight,
+    onError = SurfaceWhite,
+    errorContainer = CrimsonSoftLight,
+    onErrorContainer = CrimsonLight,
+    inverseSurface = Graphite,
+    inverseOnSurface = Ivory,
+    inversePrimary = EmeraldDark,
     scrim = Black
 )
 
-private val QuietInkColors = darkColorScheme(
-    primary = Volt,
-    onPrimary = Ink,
-    primaryContainer = Moss,
-    onPrimaryContainer = VoltSoft,
-    secondary = VoltSoft,
-    onSecondary = Ink,
-    secondaryContainer = Navy900,
-    onSecondaryContainer = Bone,
-    tertiary = ClaySoft,
-    onTertiary = Ink,
-    background = DarkFocusColors.canvas,
-    onBackground = DarkFocusColors.ink,
-    surface = DarkFocusColors.surface,
-    onSurface = DarkFocusColors.ink,
-    surfaceVariant = DarkFocusColors.canvasAlt,
-    onSurfaceVariant = DarkFocusColors.inkSoft,
-    outline = DarkFocusColors.line,
-    outlineVariant = DarkFocusColors.lineSoft,
-    error = DarkFocusColors.danger,
-    onError = Ink,
-    inverseSurface = Bone,
-    inverseOnSurface = Ink,
-    inversePrimary = Moss
+private val MatteCharcoalScheme = darkColorScheme(
+    primary = EmeraldDark,
+    onPrimary = OnEmeraldDark,
+    primaryContainer = EmeraldSoftDark,
+    onPrimaryContainer = EmeraldDeepDark,
+    secondary = Chalk,
+    onSecondary = Charcoal,
+    secondaryContainer = CharcoalAlt,
+    onSecondaryContainer = Chalk,
+    tertiary = OchreDark,
+    onTertiary = Charcoal,
+    background = Charcoal,
+    onBackground = Chalk,
+    surface = CharcoalSurface,
+    onSurface = Chalk,
+    surfaceVariant = CharcoalAlt,
+    onSurfaceVariant = ChalkSoft,
+    outline = HairlineDark,
+    outlineVariant = HairlineSoftDark,
+    error = CrimsonDark,
+    onError = Charcoal,
+    errorContainer = CrimsonSoftDark,
+    onErrorContainer = CrimsonDark,
+    inverseSurface = Chalk,
+    inverseOnSurface = Charcoal,
+    inversePrimary = EmeraldLight,
+    scrim = Black
 )
 
 @Composable
@@ -74,7 +77,7 @@ fun FocusLockTheme(
     content: @Composable () -> Unit
 ) {
     val focusColors = if (darkTheme) DarkFocusColors else LightFocusColors
-    val colorScheme = if (darkTheme) QuietInkColors else QuietPaperColors
+    val colorScheme = if (darkTheme) MatteCharcoalScheme else WarmPaperScheme
     val view = LocalView.current
 
     if (!view.isInEditMode) {
@@ -82,7 +85,7 @@ fun FocusLockTheme(
             val activity = view.context as? Activity ?: return@SideEffect
             val window = activity.window
             window.statusBarColor = focusColors.canvas.toArgb()
-            window.navigationBarColor = focusColors.canvas.toArgb()
+            window.navigationBarColor = focusColors.surface.toArgb()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
             }

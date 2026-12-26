@@ -30,7 +30,7 @@ class BootReceiver : BroadcastReceiver() {
             // Restore VPN filtering if consent already granted
             val vpnPrepare = android.net.VpnService.prepare(context)
             if (vpnPrepare == null) {
-                context.startService(android.content.Intent(context, com.focuslock.service.FilteringVpnService::class.java))
+                com.focuslock.service.FilteringVpnService.start(context)
             } else {
                 Timber.w("VPN consent required after boot; user must re-enable VPN filtering")
             }

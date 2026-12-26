@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.focuslock.data.local.AppDatabase
 import com.focuslock.data.local.dao.BlockLogDao
+import com.focuslock.data.local.dao.PendingRuleChangeDao
 import com.focuslock.data.local.dao.RuleDao
 import com.focuslock.data.local.dao.SettingsDao
 import com.focuslock.data.repository.BlockLogRepository
@@ -31,6 +32,7 @@ object AppModule {
             AppDatabase::class.java,
             "focus_lock.db"
         )
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration()
             .build()
     }
@@ -46,6 +48,11 @@ object AppModule {
     @Provides
     @Singleton
     fun provideSettingsDao(database: AppDatabase): SettingsDao = database.settingsDao()
+
+    @Provides
+    @Singleton
+    fun providePendingRuleChangeDao(database: AppDatabase): PendingRuleChangeDao =
+        database.pendingRuleChangeDao()
 
     @Provides
     @Singleton
