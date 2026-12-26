@@ -2,7 +2,6 @@ package com.focuslock.presentation.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -13,7 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val WarmPaperScheme = lightColorScheme(
+private val AlabasterStudioScheme = lightColorScheme(
     primary = EmeraldLight,
     onPrimary = SurfaceWhite,
     primaryContainer = EmeraldSoftLight,
@@ -71,13 +70,17 @@ private val MatteCharcoalScheme = darkColorScheme(
     scrim = Black
 )
 
+/**
+ * Alabaster Studio defaults strictly to crisp serene Light Mode across all screens
+ * and overlays so the app maintains a cohesive architectural paper aesthetic.
+ */
 @Composable
 fun FocusLockTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val focusColors = if (darkTheme) DarkFocusColors else LightFocusColors
-    val colorScheme = if (darkTheme) MatteCharcoalScheme else WarmPaperScheme
+    val colorScheme = if (darkTheme) MatteCharcoalScheme else AlabasterStudioScheme
     val view = LocalView.current
 
     if (!view.isInEditMode) {
@@ -85,7 +88,7 @@ fun FocusLockTheme(
             val activity = view.context as? Activity ?: return@SideEffect
             val window = activity.window
             window.statusBarColor = focusColors.canvas.toArgb()
-            window.navigationBarColor = focusColors.surface.toArgb()
+            window.navigationBarColor = focusColors.canvas.toArgb()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = false
             }

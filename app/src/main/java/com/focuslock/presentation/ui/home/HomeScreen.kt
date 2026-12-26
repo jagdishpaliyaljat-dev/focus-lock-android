@@ -54,6 +54,7 @@ import com.focuslock.domain.model.Rule
 import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.presentation.ui.components.BrandMark
 import com.focuslock.presentation.ui.components.CompactButton
+import com.focuslock.presentation.ui.components.ConcentricAura
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
 import com.focuslock.presentation.ui.components.FocusCard
@@ -122,8 +123,8 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .padding(horizontal = FocusSpacing.ScreenHorizontal)
-                .padding(top = 14.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(top = 16.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Top bar
             Row(
@@ -147,17 +148,17 @@ fun HomeScreen(
                 )
             }
 
-            // Quiet greeting
-            Column(modifier = Modifier.padding(top = 6.dp)) {
+            // Editorial greeting
+            Column(modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) {
                 Text(
-                    text = dateLine,
-                    style = MaterialTheme.typography.bodySmall,
+                    text = dateLine.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
                     color = P.muted
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = greeting,
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.displayMedium,
                     color = P.ink
                 )
             }
@@ -241,7 +242,7 @@ fun HomeScreen(
                     CompactButton(
                         text = "New",
                         icon = Icons.Rounded.Add,
-                        accent = true,
+                        dark = true,
                         onClick = onAddRule
                     )
                 }
@@ -316,7 +317,7 @@ private fun StreakSummaryCard(
         animationSpec = tween(550),
         label = "streakProgress"
     )
-    FocusCard(cornerRadius = 22.dp, contentPadding = 20.dp) {
+    FocusCard(cornerRadius = 26.dp, contentPadding = 22.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -324,22 +325,25 @@ private fun StreakSummaryCard(
             Column(modifier = Modifier.weight(1f)) {
                 // Preserved verbatim for CI emulator smoke test ("CURRENT STREAK").
                 Eyebrow("Current streak")
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "$streakDays",
-                        style = MaterialTheme.typography.displayLarge.tabular(),
+                        style = MaterialTheme.typography.displayLarge.tabular().copy(
+                            fontSize = 62.sp,
+                            lineHeight = 62.sp
+                        ),
                         color = P.ink
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (streakDays == 1) "day" else "days",
                         style = MaterialTheme.typography.titleMedium,
                         color = P.muted,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                        modifier = Modifier.padding(bottom = 11.dp)
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (isFocusActive) {
                         "Shield active — stay with what matters."
@@ -351,19 +355,32 @@ private fun StreakSummaryCard(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            LargeProgressRing(
-                progress = progress,
-                size = 72.dp,
-                strokeWidth = 6.dp,
-                trackColor = P.canvasAlt,
-                indicatorColor = if (isFocusActive) P.accent else P.accent.copy(alpha = 0.55f)
+            Box(
+                modifier = Modifier.size(92.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (isFocusActive) P.accent else P.mutedLight)
+                ConcentricAura(
+                    color = P.line,
+                    rings = 2,
+                    baseRadiusFraction = 0.44f,
+                    stepFraction = 0.14f,
+                    strokeWidth = 0.75.dp
                 )
+                LargeProgressRing(
+                    progress = progress,
+                    size = 76.dp,
+                    strokeWidth = 4.5.dp,
+                    trackColor = P.line,
+                    indicatorColor = if (isFocusActive) P.accent else P.accent.copy(alpha = 0.45f),
+                    showOuterHalo = true
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(if (isFocusActive) P.signal else P.mutedLight)
+                    )
+                }
             }
         }
 

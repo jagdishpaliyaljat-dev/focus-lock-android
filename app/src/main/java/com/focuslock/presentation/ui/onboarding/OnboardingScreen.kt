@@ -202,13 +202,20 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     )
 
     FocusBackground {
+        com.focuslock.presentation.ui.components.ConcentricAura(
+            color = P.line,
+            rings = 3,
+            baseRadiusFraction = 0.28f,
+            stepFraction = 0.14f,
+            strokeWidth = 0.75.dp
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = FocusSpacing.ScreenHorizontal)
-                .padding(top = 14.dp, bottom = 14.dp)
+                .padding(top = 16.dp, bottom = 16.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -216,16 +223,16 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                     .verticalScroll(rememberScrollState())
             ) {
                 BrandMark()
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(30.dp))
 
                 Eyebrow("Setup")
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "Make room for focus.",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.displayMedium,
                     color = P.ink
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 // Exact text asserted by scripts/emulator-smoke-test.sh
                 Text(
                     text = "A few permissions help Focus Lock work reliably. Everything stays on your device.",
@@ -233,7 +240,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                     color = P.muted
                 )
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(26.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -251,10 +258,10 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                ProgressTrack(progress = animatedProgress, fillColor = P.accent, height = 5.dp)
+                ProgressTrack(progress = animatedProgress, fillColor = P.accent, height = 3.dp)
 
-                Spacer(Modifier.height(20.dp))
-                FocusCard(cornerRadius = 22.dp, contentPadding = 20.dp) {
+                Spacer(Modifier.height(22.dp))
+                FocusCard(cornerRadius = 24.dp, contentPadding = 22.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier

@@ -20,20 +20,21 @@ data class FocusColors(
     val accentOn: Color,
     val accentSoft: Color,
     val accentDeep: Color,
+    val signal: Color,
     val danger: Color,
     val dangerSoft: Color,
     val warn: Color,
     val warnSoft: Color,
     val isDark: Boolean
 ) {
-    /** Fixed sanctuary dark tokens used for lock screen, mindful pause, and emergency overlays. */
+    /** Serene Alabaster light sanctuary tokens used for lock screen and mindful pause overlays. */
     val hero: Color get() = SanctuaryBg
     val heroSurface: Color get() = SanctuarySurface
     val heroLine: Color get() = SanctuaryLine
     val onHero: Color get() = OnSanctuary
     val heroMuted: Color get() = SanctuaryMuted
-    val heroAccent: Color get() = EmeraldDark
-    val heroDanger: Color get() = CrimsonDark
+    val heroAccent: Color get() = EmeraldLight
+    val heroDanger: Color get() = CrimsonLight
 }
 
 val LightFocusColors = FocusColors(
@@ -52,6 +53,7 @@ val LightFocusColors = FocusColors(
     accentOn = SurfaceWhite,
     accentSoft = EmeraldSoftLight,
     accentDeep = EmeraldDeepLight,
+    signal = SignalGreen,
     danger = CrimsonLight,
     dangerSoft = CrimsonSoftLight,
     warn = OchreLight,
@@ -75,6 +77,7 @@ val DarkFocusColors = FocusColors(
     accentOn = OnEmeraldDark,
     accentSoft = EmeraldSoftDark,
     accentDeep = EmeraldDeepDark,
+    signal = EmeraldDark,
     danger = CrimsonDark,
     dangerSoft = CrimsonSoftDark,
     warn = OchreDark,
@@ -101,6 +104,7 @@ object P {
     val accentOn: Color @Composable get() = LocalFocusColors.current.accentOn
     val accentSoft: Color @Composable get() = LocalFocusColors.current.accentSoft
     val accentDeep: Color @Composable get() = LocalFocusColors.current.accentDeep
+    val signal: Color @Composable get() = LocalFocusColors.current.signal
     val danger: Color @Composable get() = LocalFocusColors.current.danger
     val dangerSoft: Color @Composable get() = LocalFocusColors.current.dangerSoft
     val warn: Color @Composable get() = LocalFocusColors.current.warn

@@ -36,7 +36,6 @@ class FocusNotificationListenerService : NotificationListenerService() {
 
         val prefs = blockingStateStore.focusModePrefs
         if (!prefs.notificationShieldEnabled) return
-        if (blockingStateStore.isEmergencyUnlockActiveMemory()) return
 
         // Preserve calls, alarms, and ongoing/foreground service notifications.
         if (notification.isOngoing) return

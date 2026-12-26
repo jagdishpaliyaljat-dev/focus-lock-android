@@ -403,8 +403,8 @@ private class OsmMapController(
         mapView.overlays.add(accuracyPolygon)
 
         radiusPolygon = Polygon(mapView).apply {
-            fillPaint.color = 0x2E1B7F56
-            outlinePaint.color = 0xFF1B7F56.toInt()
+            fillPaint.color = 0x290E5A46
+            outlinePaint.color = 0xFF0E5A46.toInt()
             outlinePaint.strokeWidth = 4f
             setPoints(circlePoints(center, radiusMeters))
         }

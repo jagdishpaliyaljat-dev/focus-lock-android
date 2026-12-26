@@ -271,19 +271,51 @@ fun SystemHealthCard(
     }
 }
 
-/** Compact card for Uninstall Protection (Device Admin + once-per-month 15-min pass). */
+/**
+ * Compact card for Uninstall Protection enforcing a user-selected fixed weekly day
+ * (e.g. Sunday, Monday) and single time window, plus the monthly 1/1 uninstall pass.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun UninstallProtectionCard(
     state: UninstallProtectionState,
+    statusMessage: String? = null,
     onEnable: () -> Unit,
+    onUpdateSchedule: (dayOfWeek: Int, startMinute: Int, endMinute: Int) -> Unit,
     onRequestMonthlyUnlock: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val dpm = remember { context.getSystemService(DevicePolicyManager::class.java) }
     val adminComponent = remember { ComponentName(context, DeviceAdminReceiver::class.java) }
-    val isAdminActive = runCatching { dpm?.isAdminActive(adminComponent) == true }.getOrDefault(false)
-    val unlockWindowActive = state.isUnlockWindowActive()
-    val canUseMonthly = state.canUseMonthlyUnlock()
+    var nowEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(15_000L)
+            nowEpochMs = System.currentTimeMillis()
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) nowEpochMs = System.currentTimeMillis()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isAdminActive = remember(nowEpochMs) {
+        runCatching { dpm?.isAdminActive(adminComponent) == true }.getOrDefault(false)
+    }
+
+    val unlockWindowActive = state.isUnlockWindowActive(nowEpochMs)
+    val inFixedWindow = state.isInFixedDayAndTime(nowEpochMs)
+    val canUseMonthly = state.canUseMonthlyUnlock(nowEpochMs)
+    val canRequestNow = inFixedWindow && canUseMonthly
+    val canEditSchedule = state.canEditWindowNow(nowEpochMs)
+
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
 
     FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
         Row(
@@ -294,30 +326,132 @@ fun UninstallProtectionCard(
                 Text("Uninstall protection", style = MaterialTheme.typography.titleMedium, color = P.ink)
                 Text(
                     text = when {
-                        unlockWindowActive -> "15-minute uninstall window open now."
-                        state.enabled && isAdminActive -> "Locked — allowed once per month."
-                        state.enabled -> "Protected. Enable Device Admin for full lock."
-                        else -> "Allows uninstalling only once per month."
+                        unlockWindowActive -> "15-minute uninstall pass is open now."
+                        state.enabled && inFixedWindow && canUseMonthly -> "Uninstall window is open right now."
+                        state.enabled -> "Allowed only on ${state.allowedScheduleLabel()}."
+                        else -> "Pick a fixed day & time window before enabling."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = P.muted
+                    color = if (unlockWindowActive || (state.enabled && inFixedWindow)) P.accentDeep else P.muted
                 )
             }
             Spacer(Modifier.width(8.dp))
             StatusPill(
                 text = when {
                     unlockWindowActive -> "Unlocked"
-                    state.enabled -> "On"
+                    state.enabled && inFixedWindow -> "Window open"
+                    state.enabled -> "Locked"
                     else -> "Off"
                 },
                 active = state.enabled && !unlockWindowActive,
-                warn = unlockWindowActive
+                warn = unlockWindowActive || (state.enabled && inFixedWindow)
             )
         }
+
+        Spacer(Modifier.height(14.dp))
+        Hairline()
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Fixed day",
+                style = MaterialTheme.typography.labelMedium,
+                color = P.inkSoft,
+                modifier = Modifier.weight(1f)
+            )
+            if (!canEditSchedule) {
+                Text(
+                    text = "Locked until window",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = P.mutedLight
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            com.focuslock.service.security.SecurityStateStore.ORDERED_DAYS.forEach { day ->
+                val selected = state.allowedDayOfWeek == day
+                val bg = when {
+                    selected && canEditSchedule -> P.accentSoft
+                    selected -> P.canvasAlt
+                    else -> P.canvasAlt.copy(alpha = if (canEditSchedule) 0.7f else 0.35f)
+                }
+                val fg = when {
+                    selected && canEditSchedule -> P.accentDeep
+                    selected -> P.inkSoft
+                    canEditSchedule -> P.muted
+                    else -> P.mutedLight
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(bg)
+                        .clickable(enabled = canEditSchedule) {
+                            onUpdateSchedule(day, state.windowStartMinute, state.windowEndMinute)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = com.focuslock.service.security.SecurityStateStore.dayShortLabel(day).take(2),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = fg,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(P.canvasAlt.copy(alpha = if (canEditSchedule) 0.85f else 0.45f))
+                    .clickable(enabled = canEditSchedule) { pickingStart = true }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text("Start", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                Text(
+                    text = com.focuslock.service.security.SecurityStateStore.formatMinute(state.windowStartMinute),
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = if (canEditSchedule) P.ink else P.muted
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(P.canvasAlt.copy(alpha = if (canEditSchedule) 0.85f else 0.45f))
+                    .clickable(enabled = canEditSchedule) { pickingEnd = true }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text("End", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                Text(
+                    text = com.focuslock.service.security.SecurityStateStore.formatMinute(state.windowEndMinute),
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = if (canEditSchedule) P.ink else P.muted
+                )
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!state.enabled) {
-                CompactButton(text = "Enable", onClick = onEnable, accent = true)
+                CompactButton(text = "Enable lock", onClick = onEnable, accent = true)
             }
             if (!isAdminActive && !unlockWindowActive) {
                 CompactButton(
@@ -327,7 +461,7 @@ fun UninstallProtectionCard(
                             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
                             putExtra(
                                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                "Prevents uninstalling Focus Lock outside your monthly unlock pass."
+                                "Prevents uninstalling Focus Lock outside your fixed weekly day & time window."
                             )
                         }
                         runCatching { context.startActivity(intent) }
@@ -335,13 +469,82 @@ fun UninstallProtectionCard(
                 )
             }
             if (state.enabled && !unlockWindowActive) {
+                val label = when {
+                    !canUseMonthly -> "Used · ${state.nextAvailableLabel()}"
+                    inFixedWindow -> "Unlock uninstall (15m)"
+                    else -> "Next: ${state.nextWindowLabel()}"
+                }
                 CompactButton(
-                    text = if (canUseMonthly) "Monthly pass (1/1)" else "Used · ${state.nextAvailableLabel()}",
+                    text = label,
                     onClick = onRequestMonthlyUnlock,
-                    enabled = canUseMonthly
+                    enabled = canRequestNow,
+                    accent = canRequestNow
                 )
             }
         }
+        if (statusMessage != null) {
+            Spacer(Modifier.height(10.dp))
+            com.focuslock.presentation.ui.components.Notice(
+                text = statusMessage,
+                tone = if (statusMessage.startsWith("Uninstall unlocked") || statusMessage.startsWith("Uninstall window set")) {
+                    com.focuslock.presentation.ui.components.NoticeTone.Neutral
+                } else {
+                    com.focuslock.presentation.ui.components.NoticeTone.Warm
+                }
+            )
+        }
+    }
+
+    if (pickingStart) {
+        val pickerState = androidx.compose.material3.rememberTimePickerState(
+            initialHour = state.windowStartMinute / 60,
+            initialMinute = state.windowStartMinute % 60,
+            is24Hour = true
+        )
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pickingStart = false },
+            containerColor = P.surfaceElevated,
+            title = { Text("Uninstall start time", style = MaterialTheme.typography.headlineSmall, color = P.ink) },
+            text = { androidx.compose.material3.TimePicker(state = pickerState) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val minute = pickerState.hour * 60 + pickerState.minute
+                    onUpdateSchedule(state.allowedDayOfWeek, minute, state.windowEndMinute)
+                    pickingStart = false
+                }) { Text("Save", color = P.accent, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pickingStart = false }) {
+                    Text("Cancel", color = P.muted)
+                }
+            }
+        )
+    }
+
+    if (pickingEnd) {
+        val pickerState = androidx.compose.material3.rememberTimePickerState(
+            initialHour = state.windowEndMinute / 60,
+            initialMinute = state.windowEndMinute % 60,
+            is24Hour = true
+        )
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pickingEnd = false },
+            containerColor = P.surfaceElevated,
+            title = { Text("Uninstall end time", style = MaterialTheme.typography.headlineSmall, color = P.ink) },
+            text = { androidx.compose.material3.TimePicker(state = pickerState) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val minute = pickerState.hour * 60 + pickerState.minute
+                    onUpdateSchedule(state.allowedDayOfWeek, state.windowStartMinute, minute)
+                    pickingEnd = false
+                }) { Text("Save", color = P.accent, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pickingEnd = false }) {
+                    Text("Cancel", color = P.muted)
+                }
+            }
+        )
     }
 }
 

@@ -47,21 +47,32 @@ data class Settings(
         )
     }
 
-    fun isInUnlockWindow(): Boolean {
-        val now = java.util.Calendar.getInstance()
-        val currentMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
-        return currentMinute >= unlockWindowStartMinuteOfDay && currentMinute <= unlockWindowEndMinuteOfDay
+    fun isInUnlockWindow(nowMinuteOfDay: Int? = null): Boolean {
+        val minute = nowMinuteOfDay ?: run {
+            val now = java.util.Calendar.getInstance()
+            now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        }
+        val start = unlockWindowStartMinuteOfDay.coerceIn(0, 1439)
+        val end = unlockWindowEndMinuteOfDay.coerceIn(0, 1439)
+        val clamped = minute.coerceIn(0, 1439)
+        return if (start <= end) {
+            clamped in start..end
+        } else {
+            clamped >= start || clamped <= end
+        }
     }
 
     fun getUnlockWindowDisplay(): String {
         val start = formatTime(unlockWindowStartMinuteOfDay)
         val end = formatTime(unlockWindowEndMinuteOfDay)
-        return "$start - $end"
+        val suffix = if (unlockWindowStartMinuteOfDay > unlockWindowEndMinuteOfDay) " (+1d)" else ""
+        return "$start–$end$suffix"
     }
 
     private fun formatTime(minuteOfDay: Int): String {
-        val hour = minuteOfDay / 60
-        val minute = minuteOfDay % 60
-        return String.format("%02d:%02d", hour, minute)
+        val clamped = minuteOfDay.coerceIn(0, 1439)
+        val hour = clamped / 60
+        val minute = clamped % 60
+        return String.format(java.util.Locale.US, "%02d:%02d", hour, minute)
     }
 }

@@ -48,8 +48,7 @@ private val tabs = listOf(
 
 @Composable
 fun MainNavHost(
-    onOpenLockScreenPreview: () -> Unit = {},
-    onOpenEmergencyPreview: () -> Unit = {}
+    onOpenLockScreenPreview: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -69,32 +68,26 @@ fun MainNavHost(
         }
     }
 
-    Scaffold(
-        containerColor = P.canvas,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showBottomBar) {
-                FocusBottomBar(
-                    items = tabs,
-                    selectedRoute = selectedRoute,
-                    onSelect = { tab -> navigateToTab(tab.route) }
-                )
-            }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Routes.HOME,
-            modifier = Modifier.padding(innerPadding),
-            enterTransition = {
-                fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 24 }
-            },
-            exitTransition = { fadeOut(tween(160)) },
-            popEnterTransition = {
-                fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 24 }
-            },
-            popExitTransition = { fadeOut(tween(160)) }
-        ) {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+    ) {
+        Scaffold(
+            containerColor = P.canvas,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = Routes.HOME,
+                modifier = Modifier.padding(innerPadding),
+                enterTransition = {
+                    fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 24 }
+                },
+                exitTransition = { fadeOut(tween(160)) },
+                popEnterTransition = {
+                    fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 24 }
+                },
+                popExitTransition = { fadeOut(tween(160)) }
+            ) {
             composable(Routes.HOME) {
                 HomeScreen(
                     onAddRule = { navController.navigate(Routes.ruleEditor()) },
@@ -111,8 +104,7 @@ fun MainNavHost(
             composable(Routes.INSIGHTS) { InsightsScreen() }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
-                    onOpenLockScreenPreview = onOpenLockScreenPreview,
-                    onOpenEmergencyPreview = onOpenEmergencyPreview
+                    onOpenLockScreenPreview = onOpenLockScreenPreview
                 )
             }
             composable(
@@ -175,6 +167,15 @@ fun MainNavHost(
                     onBack = { navController.popBackStack() }
                 )
             }
+        }
+        }
+        if (showBottomBar) {
+            FocusBottomBar(
+                items = tabs,
+                selectedRoute = selectedRoute,
+                onSelect = { tab -> navigateToTab(tab.route) },
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+            )
         }
     }
 }

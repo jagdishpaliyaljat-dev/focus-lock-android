@@ -3,64 +3,69 @@ package com.focuslock.presentation.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * "Minimal Warm Paper" palette.
+ * "Alabaster Studio" light-mode-first palette.
  *
- * Soft warm ivory in light mode, calm matte charcoal in dark mode,
- * razor-thin stone hairlines, and serene forest emerald reserved strictly
- * for active focus states, primary indicators, and selected chips.
+ * Crisp pure alabaster canvas, soft linen secondary surfaces, razor-thin
+ * architectural stone hairlines, carbon black primary ink, and deep
+ * botanical sage-spruce reserved for active focus states and indicators.
  */
 
-// Light mode — Warm Ivory & Stone
-val Ivory = Color(0xFFF6F5F1)
-val IvoryAlt = Color(0xFFECEAE3)
-val SurfaceWhite = Color(0xFFFFFFFF)
-val Graphite = Color(0xFF141614)
-val GraphiteSoft = Color(0xFF3F433E)
-val StoneMuted = Color(0xFF747872)
-val StoneLight = Color(0xFFA5A8A1)
-val HairlineLight = Color(0xFFE3E0D7)
-val HairlineSoftLight = Color(0xFFEEECE6)
+// Light mode — Alabaster Studio
+val Ivory = Color(0xFFFAF9F7)          // Pure Alabaster canvas
+val IvoryAlt = Color(0xFFF1EFEA)       // Soft Linen secondary tint / track
+val SurfaceWhite = Color(0xFFFFFFFF)   // Pure White card surface
+val Graphite = Color(0xFF111110)       // Carbon Black primary ink
+val GraphiteSoft = Color(0xFF4A4A46)   // Slate Ash secondary ink
+val StoneMuted = Color(0xFF7D7C76)     // Stone Gray muted text
+val StoneLight = Color(0xFFAAA8A1)     // Pebble Gray disabled / hint text
+val HairlineLight = Color(0xFFE8E5DF)  // Crisp architectural hairline
+val HairlineSoftLight = Color(0xFFF0EDE7)
 
-// Calm Forest Emerald accent
-val EmeraldLight = Color(0xFF1B7F56)
-val EmeraldSoftLight = Color(0xFFE7F4EE)
-val EmeraldDeepLight = Color(0xFF135D3E)
-val EmeraldDark = Color(0xFF4ADE80)
-val EmeraldSoftDark = Color(0xFF172B21)
-val EmeraldDeepDark = Color(0xFF86EFAC)
-val OnEmeraldDark = Color(0xFF0B1A12)
+// Botanical Sage-Spruce accent
+val EmeraldLight = Color(0xFF0E5A46)     // Primary Sage-Spruce
+val EmeraldSoftLight = Color(0xFFEAF2EF) // Pale Sage wash
+val EmeraldDeepLight = Color(0xFF093E30) // Deep Spruce ink on soft wash
+val SignalGreen = Color(0xFF1F8A68)      // Live active pulse dot
+val EmeraldDark = Color(0xFF56C29E)
+val EmeraldSoftDark = Color(0xFF132620)
+val EmeraldDeepDark = Color(0xFF8BE0C2)
+val OnEmeraldDark = Color(0xFF081A14)
 
 // Semantic status tones
-val CrimsonLight = Color(0xFFC23B2B)
-val CrimsonSoftLight = Color(0xFFFBEAE7)
-val CrimsonDark = Color(0xFFF87171)
-val CrimsonSoftDark = Color(0xFF331B19)
+val CrimsonLight = Color(0xFFB8422B)     // Warm Terracotta danger
+val CrimsonSoftLight = Color(0xFFFCEEEB)
+val CrimsonDark = Color(0xFFF07A65)
+val CrimsonSoftDark = Color(0xFF311B17)
 
-val OchreLight = Color(0xFFB46910)
-val OchreSoftLight = Color(0xFFFAF0E0)
-val OchreDark = Color(0xFFFBBF24)
-val OchreSoftDark = Color(0xFF2F2413)
+val OchreLight = Color(0xFF9E6312)       // Ochre Gold warning
+val OchreSoftLight = Color(0xFFFBF2E1)
+val OchreDark = Color(0xFFF3BF5B)
+val OchreSoftDark = Color(0xFF2D2312)
 
-// Dark mode — Matte Charcoal
+// Subtle dark palette kept only if explicitly requested
 val Charcoal = Color(0xFF111211)
-val CharcoalAlt = Color(0xFF191A18)
-val CharcoalSurface = Color(0xFF181A18)
-val CharcoalElevated = Color(0xFF202220)
-val Chalk = Color(0xFFF1F0EC)
-val ChalkSoft = Color(0xFFCFCFC8)
-val ChalkMuted = Color(0xFF8E928C)
-val ChalkMutedLight = Color(0xFF5E625C)
-val HairlineDark = Color(0xFF282B28)
-val HairlineSoftDark = Color(0xFF202320)
+val CharcoalAlt = Color(0xFF181A18)
+val CharcoalSurface = Color(0xFF171918)
+val CharcoalElevated = Color(0xFF1F2220)
+val Chalk = Color(0xFFF5F4F0)
+val ChalkSoft = Color(0xFFD0CFC9)
+val ChalkMuted = Color(0xFF8F918B)
+val ChalkMutedLight = Color(0xFF5E605B)
+val HairlineDark = Color(0xFF292C29)
+val HairlineSoftDark = Color(0xFF202220)
 
-// Full-screen sanctuary overlay tokens (dark-first in both modes for calm blocks)
-val SanctuaryBg = Color(0xFF0F1210)
-val SanctuarySurface = Color(0xFF171B18)
-val SanctuaryLine = Color(0xFF262B27)
-val OnSanctuary = Color(0xFFF1F0EC)
-val SanctuaryMuted = Color(0xFF9EA49D)
+// Full-screen serene Alabaster Light Sanctuary overlay tokens
+val SanctuaryBg = Color(0xFFFAF9F7)
+val SanctuarySurface = Color(0xFFFFFFFF)
+val SanctuaryLine = Color(0xFFE8E5DF)
+val OnSanctuary = Color(0xFF111110)
+val SanctuaryMuted = Color(0xFF6E6D67)
 
-// Legacy aliases kept for backwards compatibility with any external references.
+// Floating dock chrome
+val DockBorder = Color(0xFFE6E3DC)
+val DockSurface = Color(0xFFFFFFFF)
+
+// Legacy aliases kept for backwards compatibility
 val Bone = Ivory
 val BoneDeep = IvoryAlt
 val Paper = SurfaceWhite

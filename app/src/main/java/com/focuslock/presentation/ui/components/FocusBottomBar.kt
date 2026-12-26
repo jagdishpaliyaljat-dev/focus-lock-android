@@ -1,14 +1,21 @@
 package com.focuslock.presentation.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -17,8 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,12 +35,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focuslock.presentation.ui.theme.DockBorder
+import com.focuslock.presentation.ui.theme.DockSurface
 import com.focuslock.presentation.ui.theme.P
 
 data class FocusNavItem(
@@ -45,9 +55,12 @@ data class FocusNavItem(
 )
 
 /**
- * Ultra-minimal docked bottom navigation bar:
- * Full-width surface with a crisp 1.dp hairline top divider, soft emerald capsule
- * behind the active icon, and calm muted icons for inactive tabs.
+ * Signature floating Light Pill Dock for the Alabaster Studio redesign.
+ *
+ * A centered pure-white capsule with a crisp stone border and whisper-light
+ * ambient shadow. The active destination expands smoothly into a solid Carbon
+ * Black pill displaying both icon and label, while inactive tabs stay calm
+ * icon-only controls.
  */
 @Composable
 fun FocusBottomBar(
@@ -56,29 +69,47 @@ fun FocusBottomBar(
     onSelect: (FocusNavItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = P.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to P.canvas.copy(alpha = 0f),
+                    0.38f to P.canvas.copy(alpha = 0.92f),
+                    1f to P.canvas
+                )
+            )
+            .navigationBarsPadding()
+            .padding(top = 8.dp, bottom = 14.dp, start = 20.dp, end = 20.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-            HorizontalDivider(thickness = 1.dp, color = P.line)
+        Surface(
+            modifier = Modifier
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                    spotColor = Color.Black.copy(alpha = 0.07f)
+                ),
+            shape = CircleShape,
+            color = if (P.isDark) P.surface else DockSurface,
+            border = BorderStroke(1.dp, if (P.isDark) P.line else DockBorder),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .padding(horizontal = 8.dp)
+                    .height(56.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
                     .selectableGroup(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEach { item ->
-                    BottomBarItem(
+                    DockPillItem(
                         item = item,
                         selected = item.route == selectedRoute,
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.weight(1f)
+                        onClick = { onSelect(item) }
                     )
                 }
             }
@@ -87,25 +118,27 @@ fun FocusBottomBar(
 }
 
 @Composable
-private fun BottomBarItem(
+private fun DockPillItem(
     item: FocusNavItem,
     selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) P.accent else P.muted,
-        animationSpec = tween(160),
-        label = "navContent"
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) P.ink else Color.Transparent,
+        animationSpec = tween(200),
+        label = "dockPillBg"
     )
-    val pillColor by animateColorAsState(
-        targetValue = if (selected) P.accentSoft else Color.Transparent,
-        animationSpec = tween(160),
-        label = "navPill"
+    val contentTint by animateColorAsState(
+        targetValue = if (selected) P.canvas else P.muted,
+        animationSpec = tween(180),
+        label = "dockTint"
     )
 
-    Column(
-        modifier = modifier
+    Row(
+        modifier = Modifier
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(pillBg)
             .selectable(
                 selected = selected,
                 onClick = onClick,
@@ -113,34 +146,40 @@ private fun BottomBarItem(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             )
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = if (selected) 18.dp else 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(50.dp)
-                .height(30.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .background(pillColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (selected) item.selectedIcon else item.icon,
-                contentDescription = item.label,
-                tint = contentColor,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Text(
-            text = item.label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                letterSpacing = 0.2.sp
-            ),
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.padding(top = 3.dp)
+        Icon(
+            imageVector = if (selected) item.selectedIcon else item.icon,
+            contentDescription = item.label,
+            tint = contentTint,
+            modifier = Modifier.size(19.dp)
         )
+        AnimatedVisibility(
+            visible = selected,
+            enter = fadeIn(tween(180)) + expandHorizontally(
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                expandFrom = Alignment.Start
+            ),
+            exit = fadeOut(tween(120)) + shrinkHorizontally(
+                animationSpec = tween(140),
+                shrinkTowards = Alignment.Start
+            )
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.1.sp
+                    ),
+                    color = contentTint,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }

@@ -117,10 +117,7 @@ class BlockingAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 3. Skip usage limits / mindful pause / short-form checks during emergency bypass.
-        if (blockingStateStore.isEmergencyUnlockActiveMemory()) return
-
-        // 4. Daily usage limit enforcement (uses cached UsageStatsManager lookups).
+        // 3. Daily usage limit enforcement (uses cached UsageStatsManager lookups).
         if (prefs.dailyLimits.containsKey(packageName)) {
             if (usageLimitChecker.isLimitExceeded(packageName, prefs.dailyLimits)) {
                 bouncePackage(packageName, BlockType.DAILY_LIMIT_REACHED, "Daily time limit reached")

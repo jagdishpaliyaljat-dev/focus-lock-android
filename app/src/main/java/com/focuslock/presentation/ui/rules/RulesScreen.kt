@@ -110,8 +110,8 @@ fun RulesScreen(
                             icon = Icons.Rounded.Add,
                             contentDescription = "New rule",
                             onClick = onAddRule,
-                            container = P.accent,
-                            content = P.accentOn,
+                            container = P.ink,
+                            content = P.canvas,
                             border = false
                         )
                     }
@@ -192,7 +192,7 @@ fun RulesScreen(
                         contentPadding = PaddingValues(
                             start = FocusSpacing.ScreenHorizontal,
                             end = FocusSpacing.ScreenHorizontal,
-                            bottom = 28.dp
+                            bottom = 108.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {

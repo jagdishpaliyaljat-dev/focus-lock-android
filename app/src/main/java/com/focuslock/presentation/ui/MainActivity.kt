@@ -41,7 +41,6 @@ import com.focuslock.presentation.ui.components.BrandMark
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusBackground
 import com.focuslock.presentation.ui.components.ProgressTrack
-import com.focuslock.presentation.ui.lockscreen.EmergencyUnlockScreen
 import com.focuslock.presentation.ui.lockscreen.LockScreen
 import com.focuslock.presentation.ui.navigation.MainNavHost
 import com.focuslock.presentation.ui.onboarding.OnboardingScreen
@@ -61,23 +60,13 @@ class MainActivity : ComponentActivity() {
                 val onboardingViewModel: OnboardingViewModel = hiltViewModel()
                 val onboardingDone by onboardingViewModel.isOnboardingDone.collectAsStateWithLifecycle()
                 var previewLockScreen by remember { mutableStateOf(false) }
-                var previewEmergency by remember { mutableStateOf(false) }
 
                 when {
                     previewLockScreen -> LockScreen(
                         reason = "Preview: this app is blocked by your focus rule.",
                         streakDays = 3,
-                        nextUnlock = "20:00 - 20:30",
-                        onGoBack = { previewLockScreen = false },
-                        onEmergencyUnlock = {
-                            previewLockScreen = false
-                            previewEmergency = true
-                        }
-                    )
-                    previewEmergency -> EmergencyUnlockScreen(
-                        remainingThisMonth = 2,
-                        onCancel = { previewEmergency = false },
-                        onConfirm = { /* Phase 5: log + unlock */ }
+                        nextUnlock = "20:00–20:30",
+                        onGoBack = { previewLockScreen = false }
                     )
                     onboardingDone == null -> FocusSplash()
                     onboardingDone == false -> OnboardingScreen(
@@ -88,8 +77,7 @@ class MainActivity : ComponentActivity() {
                             BlockingForegroundService.start(this@MainActivity)
                         }
                         MainNavHost(
-                            onOpenLockScreenPreview = { previewLockScreen = true },
-                            onOpenEmergencyPreview = { previewEmergency = true }
+                            onOpenLockScreenPreview = { previewLockScreen = true }
                         )
                     }
                 }
@@ -115,12 +103,19 @@ private fun FocusSplash() {
     )
 
     FocusBackground {
+        com.focuslock.presentation.ui.components.ConcentricAura(
+            color = P.line,
+            rings = 3,
+            baseRadiusFraction = 0.24f,
+            stepFraction = 0.14f,
+            strokeWidth = 0.75.dp
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             BrandMark()
@@ -135,17 +130,17 @@ private fun FocusSplash() {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(P.hero)
-                        .border(1.dp, P.heroLine, RoundedCornerShape(20.dp)),
+                        .size(72.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(P.surface)
+                        .border(0.75.dp, P.line, androidx.compose.foundation.shape.CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "fl",
                         style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 34.sp,
-                            lineHeight = 34.sp
+                            fontSize = 36.sp,
+                            lineHeight = 36.sp
                         ),
                         color = P.accent,
                         letterSpacing = (-1.4).sp
@@ -167,7 +162,7 @@ private fun FocusSplash() {
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                ProgressTrack(progress = progress, fillColor = P.ink)
+                ProgressTrack(progress = progress, fillColor = P.ink, height = 3.dp)
                 Spacer(Modifier.height(12.dp))
                 Eyebrow("Preparing your focus space")
             }

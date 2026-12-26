@@ -92,10 +92,11 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun computeNextUnlockCountdown(settings: Settings): String {
+        if (settings.isInUnlockWindow()) return "Open now"
         val now = Calendar.getInstance()
         val currentMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val start = settings.unlockWindowStartMinuteOfDay
-        val diffMinutes = if (currentMinute <= start) start - currentMinute else (24 * 60 - currentMinute) + start
+        val diffMinutes = if (currentMinute < start) start - currentMinute else (24 * 60 - currentMinute) + start
         val hours = diffMinutes / 60
         val minutes = diffMinutes % 60
         return String.format("%02dh %02dm", hours, minutes)

@@ -99,26 +99,50 @@ class SettingsViewModel @Inject constructor(
     fun enableUninstallProtection() {
         viewModelScope.launch {
             securityStateStore.setUninstallProtectionEnabled(true)
-            _message.value = "Uninstall protection enabled. Uninstall is now allowed only once per month."
+            val current = uninstallProtection.value
+            val msg = "Uninstall lock ON. Allowed only on ${current.allowedScheduleLabel()}."
+            _uninstallMessage.value = msg
+            _message.value = msg
+        }
+    }
+
+    fun updateUninstallSchedule(dayOfWeek: Int, startMinute: Int, endMinute: Int) {
+        viewModelScope.launch {
+            val ok = securityStateStore.updateUninstallSchedule(dayOfWeek, startMinute, endMinute)
+            val msg = if (ok) {
+                val label = SecurityStateStore.formatUninstallSchedule(dayOfWeek, startMinute, endMinute)
+                "Uninstall window set to $label."
+            } else {
+                val current = uninstallProtection.value
+                "Locked. Change uninstall schedule only during ${current.allowedScheduleLabel()}."
+            }
+            _uninstallMessage.value = msg
+            _message.value = msg
         }
     }
 
     fun requestMonthlyUninstallUnlock(context: Context) {
         viewModelScope.launch {
-            val granted = securityStateStore.grantMonthlyUninstallUnlock()
-            if (granted) {
-                runCatching {
-                    val dpm = context.getSystemService(DevicePolicyManager::class.java)
-                    val component = ComponentName(context, DeviceAdminReceiver::class.java)
-                    if (dpm?.isAdminActive(component) == true) {
-                        dpm.removeActiveAdmin(component)
+            val msg = when (val result = securityStateStore.grantMonthlyUninstallUnlock()) {
+                SecurityStateStore.UninstallUnlockResult.Granted -> {
+                    runCatching {
+                        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+                        val component = ComponentName(context, DeviceAdminReceiver::class.java)
+                        if (dpm?.isAdminActive(component) == true) {
+                            dpm.removeActiveAdmin(component)
+                        }
                     }
+                    "Uninstall unlocked for 15 minutes (1/1 used this month)."
                 }
-                _message.value = "Uninstall unlocked for 15 minutes (1/1 used this month). You can uninstall Focus Lock now."
-            } else {
-                val nextDate = SecurityStateStore.nextMonthFirstDayLabel()
-                _message.value = "Monthly uninstall unlock already used. Next available on $nextDate."
+                is SecurityStateStore.UninstallUnlockResult.OutsideFixedWindow -> {
+                    "Uninstall allowed only on ${result.scheduleLabel}. Next: ${result.nextWindowLabel}."
+                }
+                is SecurityStateStore.UninstallUnlockResult.MonthlyLimitReached -> {
+                    "Monthly pass already used. Next available on ${result.nextDateLabel}."
+                }
             }
+            _uninstallMessage.value = msg
+            _message.value = msg
         }
     }
 
@@ -129,6 +153,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _unlockWindowMessage = MutableStateFlow<String?>(null)
+    val unlockWindowMessage: StateFlow<String?> = _unlockWindowMessage.asStateFlow()
+
+    private val _uninstallMessage = MutableStateFlow<String?>(null)
+    val uninstallMessage: StateFlow<String?> = _uninstallMessage.asStateFlow()
 
     private val _pinChallengePending = MutableStateFlow<(suspend () -> Unit)?>(null)
     val pinChallengePending: StateFlow<(suspend () -> Unit)?> = _pinChallengePending.asStateFlow()
@@ -142,16 +172,42 @@ class SettingsViewModel @Inject constructor(
 
     fun updateUnlockWindow(startMinute: Int, endMinute: Int) {
         viewModelScope.launch {
-            checkCanChange {
+            val current = settingsRepository.getSettingsSync()
+            val hasActiveRules = blockingStateStore.snapshotRules().isNotEmpty()
+            val allowedNow = PolicyGuard.canModifySettings(current) || !hasActiveRules
+            if (allowedNow) {
                 settingsRepository.updateUnlockWindow(startMinute, endMinute)
-                _message.value = "Unlock window updated."
+                val label = current.copy(
+                    unlockWindowStartMinuteOfDay = startMinute,
+                    unlockWindowEndMinuteOfDay = endMinute
+                ).getUnlockWindowDisplay()
+                val msg = "Unlock window updated to $label."
+                _unlockWindowMessage.value = msg
+                _message.value = msg
+                return@launch
             }
+            if (current.accountabilityPinHash != null) {
+                _pinChallengePending.value = {
+                    settingsRepository.updateUnlockWindow(startMinute, endMinute)
+                    val msg = "Unlock window updated."
+                    _unlockWindowMessage.value = msg
+                    _message.value = msg
+                }
+                val msg = "Enter accountability PIN at the top to change the window outside ${current.getUnlockWindowDisplay()}."
+                _unlockWindowMessage.value = msg
+                _message.value = msg
+                return@launch
+            }
+            val msg = "Locked. Changes allowed during ${current.getUnlockWindowDisplay()}."
+            _unlockWindowMessage.value = msg
+            _message.value = msg
         }
     }
 
     private suspend fun checkCanChange(action: suspend () -> Unit) {
         val current = settingsRepository.getSettingsSync()
-        if (PolicyGuard.canModifySettings(current)) {
+        val hasActiveRules = blockingStateStore.snapshotRules().isNotEmpty()
+        if (PolicyGuard.canModifySettings(current) || !hasActiveRules) {
             action()
             return@checkCanChange
         }
@@ -165,7 +221,6 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun updateAdultShield(enabled: Boolean) {
-        // Spec: Adult shield is always ON.
         _message.value = "Adult Content Shield is always ON and cannot be disabled."
     }
 
@@ -181,16 +236,18 @@ class SettingsViewModel @Inject constructor(
     fun setPin(pin: String) {
         viewModelScope.launch {
             val current = settingsRepository.getSettingsSync()
+            // Adding a PIN for the first time strengthens protection, so allow it anytime.
+            if (current.accountabilityPinHash == null) {
+                actuallySetPin(pin)
+                return@launch
+            }
             if (!PolicyGuard.canModifySettings(current)) {
-                _message.value = "PIN can only be changed during ${current.getUnlockWindowDisplay()}."
-                return@launch
-            }
-            if (current.accountabilityPinHash != null) {
                 _pinChallengePending.value = { actuallySetPin(pin) }
-                _message.value = "Enter current PIN to confirm change."
+                _message.value = "Enter current PIN at the top to update your PIN outside ${current.getUnlockWindowDisplay()}."
                 return@launch
             }
-            actuallySetPin(pin)
+            _pinChallengePending.value = { actuallySetPin(pin) }
+            _message.value = "Enter current PIN to confirm change."
         }
     }
 
@@ -222,7 +279,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val current = settingsRepository.getSettingsSync()
             if (!PolicyGuard.canModifySettings(current)) {
-                _message.value = "PIN can only be changed during ${current.getUnlockWindowDisplay()}."
+                _message.value = "PIN can only be cleared during ${current.getUnlockWindowDisplay()}."
                 return@launch
             }
             settingsRepository.updatePinHash(null)

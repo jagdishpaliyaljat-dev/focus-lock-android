@@ -116,7 +116,7 @@ class BlockingStateStore @Inject constructor(
         val result = computeBlocked(
             rules = rulesSnapshot,
             locationActiveIds = locationUnion,
-            emergencyActive = emergencyActive,
+            emergencyActive = false,
             quickFocusActive = quickFocusActive
         )
         blockedPackages = result.blockedPackages
@@ -176,10 +176,7 @@ class BlockingStateStore @Inject constructor(
 
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
 
-    fun isEmergencyUnlockActiveMemory(): Boolean {
-        val remaining = emergencyUnlockUntil - SystemClock.elapsedRealtime()
-        return remaining in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
-    }
+    fun isEmergencyUnlockActiveMemory(): Boolean = false
 
     fun hasEnabledLocationRules(): Boolean =
         rulesSnapshot.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }

@@ -201,10 +201,7 @@ class FilteringVpnService : VpnService() {
         val query = DnsPacket.parseQuery(dnsPayload, dnsLength)
         val host = query?.name
 
-        val remainingEmergency = emergencyUnlockUntilElapsed - SystemClock.elapsedRealtime()
-        val emergencyActive = remainingEmergency in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
-
-        val blockReason = if (host != null && !emergencyActive) {
+        val blockReason = if (host != null) {
             blocklistManager.isBlocked(host, adultShieldEnabled = true)
         } else {
             null

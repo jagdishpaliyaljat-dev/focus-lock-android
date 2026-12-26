@@ -65,6 +65,20 @@ class PolicyGuardTest {
         assertTrue(PolicyGuard.isWeakening(allowlist, expanded))
     }
 
+    @Test
+    fun settingsIsInUnlockWindowSupportsOvernight() {
+        val sameDay = Settings(unlockWindowStartMinuteOfDay = 20 * 60, unlockWindowEndMinuteOfDay = 20 * 60 + 30)
+        assertTrue(sameDay.isInUnlockWindow(20 * 60 + 15))
+        assertFalse(sameDay.isInUnlockWindow(21 * 60))
+        assertEquals("20:00–20:30", sameDay.getUnlockWindowDisplay())
+
+        val overnight = Settings(unlockWindowStartMinuteOfDay = 23 * 60 + 30, unlockWindowEndMinuteOfDay = 30)
+        assertTrue(overnight.isInUnlockWindow(23 * 60 + 45))
+        assertTrue(overnight.isInUnlockWindow(15))
+        assertFalse(overnight.isInUnlockWindow(12 * 60))
+        assertEquals("23:30–00:30 (+1d)", overnight.getUnlockWindowDisplay())
+    }
+
     private fun baseRule(
         apps: List<String> = listOf("com.instagram.android"),
         triggerType: RuleTriggerType = RuleTriggerType.LOCATION_OR_WIFI,

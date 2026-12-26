@@ -80,8 +80,8 @@ fun InsightsScreen(
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = FocusSpacing.ScreenHorizontal)
-                .padding(top = 14.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(top = 16.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             BrandMark()
             ScreenHeader(
@@ -190,7 +190,10 @@ private fun SummaryCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "$totalRange",
-                    style = MaterialTheme.typography.displayLarge.tabular(),
+                    style = MaterialTheme.typography.displayLarge.tabular().copy(
+                        fontSize = 58.sp,
+                        lineHeight = 60.sp
+                    ),
                     color = P.ink
                 )
                 Text(
@@ -207,6 +210,10 @@ private fun SummaryCard(
                 Surface(
                     shape = RoundedCornerShape(99.dp),
                     color = if (deltaDown) P.accentSoft else P.warnSoft,
+                    border = androidx.compose.foundation.BorderStroke(
+                        0.75.dp,
+                        if (deltaDown) P.accent.copy(alpha = 0.14f) else P.warn.copy(alpha = 0.16f)
+                    ),
                     tonalElevation = 0.dp
                 ) {
                     Row(
@@ -284,34 +291,47 @@ private fun TrendCard(uiState: InsightsUiState) {
                 color = P.muted
             )
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (series.size > 14) 3.dp else 6.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                series.forEach { (label, count) ->
-                    val fraction = (count.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Bottom
-                    ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(114.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (series.size > 14) 3.dp else 8.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    series.forEach { (_, count) ->
+                        val fraction = (count.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .fillMaxHeight(fraction.coerceAtLeast(if (count > 0) 0.08f else 0.03f))
-                                .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                                .background(if (count > 0) P.accent else P.canvasAlt)
-                        )
-                        if (series.size <= 10) {
-                            Spacer(Modifier.height(6.dp))
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (series.size > 14) 0.9f else 0.56f)
+                                    .fillMaxHeight(fraction.coerceAtLeast(if (count > 0) 0.08f else 0.025f))
+                                    .clip(RoundedCornerShape(topStart = 99.dp, topEnd = 99.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
+                                    .background(if (count > 0) P.accent else P.line)
+                            )
+                        }
+                    }
+                }
+                Hairline()
+                if (series.size <= 10) {
+                    Spacer(Modifier.height(7.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        series.forEach { (label, _) ->
                             Text(
                                 text = label.take(2),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.2.sp),
                                 color = P.mutedLight,
-                                maxLines = 1
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
                     }

@@ -12,12 +12,12 @@
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 
-    <style name="Theme.FocusLock.LockScreen" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.FocusLock.LockScreen" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">false</item>
-        <item name="android:windowBackground">@color/ink</item>
-        <item name="android:statusBarColor">@color/ink</item>
-        <item name="android:navigationBarColor">@color/ink</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">@color/bone</item>
+        <item name="android:statusBarColor">@color/bone</item>
+        <item name="android:navigationBarColor">@color/bone</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

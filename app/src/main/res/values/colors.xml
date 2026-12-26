@@ -1,48 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Quiet Paper palette -->
-    <color name="bone">#F2EFE6</color>
-    <color name="bone_deep">#E9E4D7</color>
-    <color name="paper">#FAF8F2</color>
-    <color name="ink">#171812</color>
-    <color name="ink_soft">#45463C</color>
-    <color name="muted">#858477</color>
-    <color name="line">#DCD7C9</color>
-    <color name="volt">#CCF36B</color>
-    <color name="moss">#334126</color>
-    <color name="clay">#B24A2E</color>
+    <!-- Alabaster Studio light-mode palette -->
+    <color name="bone">#FAF9F7</color>
+    <color name="bone_deep">#F1EFEA</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#111110</color>
+    <color name="ink_soft">#4A4A46</color>
+    <color name="muted">#7D7C76</color>
+    <color name="line">#E8E5DF</color>
+    <color name="volt">#0E5A46</color>
+    <color name="moss">#093E30</color>
+    <color name="clay">#B8422B</color>
 
     <!-- Legacy aliases kept for compatibility -->
-    <color name="navy_950">#171812</color>
-    <color name="navy_900">#1F2019</color>
-    <color name="navy_800">#2A2B23</color>
-    <color name="navy_700">#DCD7C9</color>
-    <color name="emerald_50">#ECFDF5</color>
-    <color name="emerald_100">#D1FAE5</color>
-    <color name="emerald_200">#A7F3D0</color>
-    <color name="emerald_300">#EAF9C4</color>
-    <color name="emerald_400">#CCF36B</color>
-    <color name="emerald_500">#536B1D</color>
-    <color name="emerald_600">#334126</color>
-    <color name="emerald_700">#334126</color>
-    <color name="emerald_800">#334126</color>
-    <color name="emerald_900">#334126</color>
+    <color name="navy_950">#111110</color>
+    <color name="navy_900">#1A1A18</color>
+    <color name="navy_800">#2A2A27</color>
+    <color name="navy_700">#E8E5DF</color>
+    <color name="emerald_50">#EAF2EF</color>
+    <color name="emerald_100">#D2E5DE</color>
+    <color name="emerald_200">#A3CCBE</color>
+    <color name="emerald_300">#6DB099</color>
+    <color name="emerald_400">#1F8A68</color>
+    <color name="emerald_500">#0E5A46</color>
+    <color name="emerald_600">#093E30</color>
+    <color name="emerald_700">#093E30</color>
+    <color name="emerald_800">#093E30</color>
+    <color name="emerald_900">#093E30</color>
 
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
     <color name="transparent">#00000000</color>
 
-    <color name="error">#B24A2E</color>
-    <color name="error_container">#F4DDD4</color>
+    <color name="error">#B8422B</color>
+    <color name="error_container">#FCEEEB</color>
     <color name="on_error">#FFFFFF</color>
-    <color name="warning">#AD7420</color>
-    <color name="warning_container">#F7EAD0</color>
-    <color name="on_warning">#000000</color>
-    <color name="success">#536B1D</color>
-    <color name="success_container">#EAF9C4</color>
+    <color name="warning">#9E6312</color>
+    <color name="warning_container">#FBF2E1</color>
+    <color name="on_warning">#FFFFFF</color>
+    <color name="success">#0E5A46</color>
+    <color name="success_container">#EAF2EF</color>
     <color name="on_success">#FFFFFF</color>
 
-    <color name="glass_overlay">#1FFFFFFF</color>
-    <color name="glass_border">#DCD7C9</color>
-    <color name="glass_shadow">#22000000</color>
+    <color name="glass_overlay">#14FFFFFF</color>
+    <color name="glass_border">#E8E5DF</color>
+    <color name="glass_shadow">#12000000</color>
 </resources>

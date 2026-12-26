@@ -5,6 +5,8 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,7 +64,6 @@ import com.focuslock.service.FilteringVpnService
 @Composable
 fun SettingsScreen(
     onOpenLockScreenPreview: () -> Unit,
-    onOpenEmergencyPreview: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -88,8 +89,8 @@ fun SettingsScreen(
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = FocusSpacing.ScreenHorizontal)
-                .padding(top = 14.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(top = 16.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             BrandMark()
             ScreenHeader(
@@ -252,36 +253,151 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
+                val unlockWindowMessage by viewModel.unlockWindowMessage.collectAsStateWithLifecycle()
+                val uninstallMessage by viewModel.uninstallMessage.collectAsStateWithLifecycle()
+                var clockTick by remember { mutableStateOf(0) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    while (true) {
+                        kotlinx.coroutines.delay(15_000L)
+                        clockTick++
+                    }
+                }
+                val isDailyWindowOpen = remember(settings, clockTick) { settings.isInUnlockWindow() }
+                var pickingUnlockStart by remember { mutableStateOf(false) }
+                var pickingUnlockEnd by remember { mutableStateOf(false) }
+
                 FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Daily unlock window", style = MaterialTheme.typography.titleMedium, color = P.ink)
                             Text("Changes allowed only in this window.", style = MaterialTheme.typography.bodySmall, color = P.muted)
                         }
-                        Text(
-                            text = settings.getUnlockWindowDisplay(),
-                            style = MaterialTheme.typography.titleSmall.tabular(),
-                            color = P.accentDeep
+                        StatusPill(
+                            text = if (isDailyWindowOpen) "Open now" else "Locked",
+                            active = isDailyWindowOpen
                         )
                     }
                     Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    Modifier
+                                        .background(P.canvasAlt.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                )
+                                .clickable { pickingUnlockStart = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text("Start", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                            Text(
+                                text = com.focuslock.service.security.SecurityStateStore.formatMinute(settings.unlockWindowStartMinuteOfDay),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                color = P.ink
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(P.canvasAlt.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .clickable { pickingUnlockEnd = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text("End", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                            Text(
+                                text = com.focuslock.service.security.SecurityStateStore.formatMinute(settings.unlockWindowEndMinuteOfDay),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                color = P.ink
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FocusChip(
-                            text = "8:00–8:30 PM",
-                            selected = settings.unlockWindowStartMinuteOfDay == 20 * 60,
+                            text = "20:00–20:30",
+                            selected = settings.unlockWindowStartMinuteOfDay == 20 * 60 && settings.unlockWindowEndMinuteOfDay == 20 * 60 + 30,
                             onClick = { viewModel.updateUnlockWindow(20 * 60, 20 * 60 + 30) }
                         )
                         FocusChip(
-                            text = "9:00–9:30 PM",
-                            selected = settings.unlockWindowStartMinuteOfDay == 21 * 60,
+                            text = "21:00–21:30",
+                            selected = settings.unlockWindowStartMinuteOfDay == 21 * 60 && settings.unlockWindowEndMinuteOfDay == 21 * 60 + 30,
                             onClick = { viewModel.updateUnlockWindow(21 * 60, 21 * 60 + 30) }
                         )
                     }
+                    if (unlockWindowMessage != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Notice(text = unlockWindowMessage!!, tone = if (unlockWindowMessage!!.startsWith("Unlock window updated")) NoticeTone.Neutral else NoticeTone.Warm)
+                    }
+                }
+
+                if (pickingUnlockStart) {
+                    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                    val pickerState = androidx.compose.material3.rememberTimePickerState(
+                        initialHour = settings.unlockWindowStartMinuteOfDay / 60,
+                        initialMinute = settings.unlockWindowStartMinuteOfDay % 60,
+                        is24Hour = true
+                    )
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { pickingUnlockStart = false },
+                        containerColor = P.surfaceElevated,
+                        title = { Text("Unlock start time", style = MaterialTheme.typography.headlineSmall, color = P.ink) },
+                        text = {
+                            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                            androidx.compose.material3.TimePicker(state = pickerState)
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                val min = pickerState.hour * 60 + pickerState.minute
+                                viewModel.updateUnlockWindow(min, settings.unlockWindowEndMinuteOfDay)
+                                pickingUnlockStart = false
+                            }) { Text("Save", color = P.accent) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { pickingUnlockStart = false }) {
+                                Text("Cancel", color = P.muted)
+                            }
+                        }
+                    )
+                }
+
+                if (pickingUnlockEnd) {
+                    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                    val pickerState = androidx.compose.material3.rememberTimePickerState(
+                        initialHour = settings.unlockWindowEndMinuteOfDay / 60,
+                        initialMinute = settings.unlockWindowEndMinuteOfDay % 60,
+                        is24Hour = true
+                    )
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { pickingUnlockEnd = false },
+                        containerColor = P.surfaceElevated,
+                        title = { Text("Unlock end time", style = MaterialTheme.typography.headlineSmall, color = P.ink) },
+                        text = {
+                            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                            androidx.compose.material3.TimePicker(state = pickerState)
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                val min = pickerState.hour * 60 + pickerState.minute
+                                viewModel.updateUnlockWindow(settings.unlockWindowStartMinuteOfDay, min)
+                                pickingUnlockEnd = false
+                            }) { Text("Save", color = P.accent) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { pickingUnlockEnd = false }) {
+                                Text("Cancel", color = P.muted)
+                            }
+                        }
+                    )
                 }
 
                 UninstallProtectionCard(
                     state = uninstallState,
+                    statusMessage = uninstallMessage,
                     onEnable = viewModel::enableUninstallProtection,
+                    onUpdateSchedule = viewModel::updateUninstallSchedule,
                     onRequestMonthlyUnlock = { viewModel.requestMonthlyUninstallUnlock(context) }
                 )
 
@@ -329,16 +445,6 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Lock,
                     showChevron = true,
                     onClick = onOpenLockScreenPreview
-                )
-                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
-                MinimalRow(
-                    title = "Emergency unlock",
-                    subtitle = "Max 1/day · 2/month · 10 min wait",
-                    icon = Icons.Rounded.WarningAmber,
-                    iconTint = P.warn,
-                    iconBg = P.warnSoft,
-                    showChevron = true,
-                    onClick = onOpenEmergencyPreview
                 )
                 Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
                 MinimalRow(

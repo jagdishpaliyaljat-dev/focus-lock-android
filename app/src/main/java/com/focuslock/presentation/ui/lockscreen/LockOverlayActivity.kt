@@ -23,24 +23,13 @@ class LockOverlayActivity : ComponentActivity() {
         val blockedPackage = intent.getStringExtra(EXTRA_BLOCKED_PACKAGE)
 
         setContent {
-            FocusLockTheme(darkTheme = true) {
-                var showEmergency by remember { mutableStateOf(false) }
-                if (showEmergency) {
-                    EmergencyUnlockScreen(
-                        onCancel = { showEmergency = false },
-                        onConfirm = {
-                            goHome()
-                        }
-                    )
-                } else {
-                    LockScreen(
-                        reason = reason,
-                        streakDays = 0, // Phase 6
-                        nextUnlock = "See Settings",
-                        onGoBack = { goHome() },
-                        onEmergencyUnlock = { showEmergency = true }
-                    )
-                }
+            FocusLockTheme {
+                LockScreen(
+                    reason = reason,
+                    streakDays = 0,
+                    nextUnlock = "See Settings",
+                    onGoBack = { goHome() }
+                )
             }
         }
     }
