@@ -60,18 +60,104 @@ class BlockingForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        when (action) {
             ACTION_STOP -> {
+                locationStateRefresher.stopPrecisionTracking()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
+        // Re-evaluate desired foreground service types on every start/sync command so
+        // granting fine location permission later upgrades dataSync -> dataSync|location.
+        startForegroundWithBestType()
+        Timber.d("BlockingForegroundService started (action=${action ?: "START"})")
+
+        if (action == ACTION_VERIFY_LOCATION) {
+            scope.launch {
+                runCatching {
+                    wifiTriggerMonitor.evaluateWifi()
+                    locationStateRefresher.activatePrecisionWindow()
+                    locationStateRefresher.refreshNow(freshFix = true, forcePrecision = true)
+                }.onFailure { Timber.w(it, "Geofence verification refresh failed") }
+            }
+        }
+
+        if (monitorJob?.isActive != true || action == ACTION_SYNC_RULES) {
+            monitorJob?.cancel()
+            monitorJob = scope.launch {
+                // Apply any matured 24h pending rule changes immediately on startup.
+                val appliedInit = pendingRuleChangeManager.applyDueChanges()
+                syncLocationPipeline(freshFix = true)
+                if (appliedInit > 0) {
+                    blockingStateStore.refresh()
+                }
+
+                var lastLocationRefresh = SystemClock.elapsedRealtime()
+                var lastPendingCheck = 0L
+                while (true) {
+                    val now = SystemClock.elapsedRealtime()
+
+                    // Apply any delayed weakening/disable/delete rules whose 24h window matured.
+                    if (now - lastPendingCheck >= 60_000L) {
+                        lastPendingCheck = now
+                        val applied = pendingRuleChangeManager.applyDueChanges()
+                        if (applied > 0) {
+                            syncLocationPipeline(freshFix = true)
+                        }
+                    }
+
+                    // Single consolidated state refresh aligned to minute boundaries.
+                    blockingStateStore.refresh()
+                    checkTamper()
+
+                    val hasLocationRules = blockingStateStore.hasEnabledLocationRules()
+                    if (!hasLocationRules) {
+                        locationStateRefresher.stopPrecisionTracking()
+                    } else if (!locationStateRefresher.isPrecisionTrackingActive() &&
+                        now - lastLocationRefresh >= LOCATION_REFRESH_INTERVAL_MS
+                    ) {
+                        lastLocationRefresh = now
+                        runCatching { locationStateRefresher.refreshNow(freshFix = false) }
+                            .onFailure { Timber.w(it, "Periodic location refresh failed") }
+                    }
+
+                    delay(blockingStateStore.msUntilNextMinuteBoundary())
+                }
+            }
+        }
+
+        return START_STICKY
+    }
+
+    private suspend fun syncLocationPipeline(freshFix: Boolean) {
+        val initialRules = ruleRepository.getEnabledRulesSync()
+        val locationRules = initialRules.filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+        if (locationRules.isNotEmpty()) {
+            runCatching { geofenceManager.registerRules(locationRules) }
+                .onFailure { Timber.e(it, "Failed geofence sync") }
+            wifiTriggerMonitor.evaluateWifi()
+            runCatching { locationStateRefresher.refreshNow(freshFix = freshFix) }
+                .onFailure { Timber.w(it, "Location refresh failed during sync") }
+        } else {
+            runCatching { geofenceManager.removeAll() }
+                .onFailure { Timber.w(it, "Failed clearing geofences") }
+            locationStateRefresher.stopPrecisionTracking()
+        }
+    }
+
+    private fun startForegroundWithBestType() {
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val notification = buildNotification()
-            val desiredTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+            val hasFine = PermissionUtils.hasFineLocation(this)
+            val desiredTypes = if (hasFine) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
             runCatching {
                 startForeground(NOTIFICATION_ID, notification, desiredTypes)
             }.onFailure { t ->
@@ -87,64 +173,12 @@ class BlockingForegroundService : Service() {
                 }
             }
         } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
+            startForeground(NOTIFICATION_ID, notification)
         }
-        Timber.d("BlockingForegroundService started")
-
-        monitorJob?.cancel()
-        monitorJob = scope.launch {
-            // Apply any matured 24h pending rule changes immediately on startup.
-            val appliedInit = pendingRuleChangeManager.applyDueChanges()
-            val initialRules = ruleRepository.getEnabledRulesSync()
-            val locationRules = initialRules.filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
-            if (locationRules.isNotEmpty()) {
-                runCatching { geofenceManager.registerRules(locationRules) }
-                    .onFailure { Timber.e(it, "Failed initial geofence sync") }
-                wifiTriggerMonitor.evaluateWifi()
-                runCatching { locationStateRefresher.refreshNow(freshFix = true) }
-                    .onFailure { Timber.w(it, "Initial location refresh failed") }
-            }
-            if (appliedInit > 0) {
-                blockingStateStore.refresh()
-            }
-
-            var lastLocationRefresh = SystemClock.elapsedRealtime()
-            var lastPendingCheck = 0L
-            while (true) {
-                val now = SystemClock.elapsedRealtime()
-
-                // Apply any delayed weakening/disable/delete rules whose 24h window matured.
-                if (now - lastPendingCheck >= 60_000L) {
-                    lastPendingCheck = now
-                    val applied = pendingRuleChangeManager.applyDueChanges()
-                    if (applied > 0) {
-                        val refreshed = ruleRepository.getEnabledRulesSync()
-                            .filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
-                        runCatching { geofenceManager.registerRules(refreshed) }
-                    }
-                }
-
-                // Single consolidated state refresh aligned to minute boundaries.
-                blockingStateStore.refresh()
-                checkTamper()
-
-                // Skip periodic location checks completely when no location-based rules exist.
-                if (blockingStateStore.hasEnabledLocationRules() &&
-                    now - lastLocationRefresh >= LOCATION_REFRESH_INTERVAL_MS
-                ) {
-                    lastLocationRefresh = now
-                    runCatching { locationStateRefresher.refreshNow(freshFix = false) }
-                        .onFailure { Timber.w(it, "Periodic location refresh failed") }
-                }
-
-                delay(blockingStateStore.msUntilNextMinuteBoundary())
-            }
-        }
-
-        return START_STICKY
     }
 
     override fun onDestroy() {
+        locationStateRefresher.stopPrecisionTracking()
         scope.cancel()
         Timber.d("BlockingForegroundService destroyed")
         super.onDestroy()
@@ -178,7 +212,8 @@ class BlockingForegroundService : Service() {
         val needsLocation = enabledRules.any { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
         val accessibilityOk = PermissionUtils.isAccessibilityEnabled(this)
         val hasBackgroundLocation = !needsLocation || PermissionUtils.hasBackgroundLocation(this)
-        if (accessibilityOk && hasBackgroundLocation) {
+        val gpsEnabled = !needsLocation || PermissionUtils.isLocationServicesEnabled(this)
+        if (accessibilityOk && hasBackgroundLocation && gpsEnabled) {
             runCatching {
                 val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.cancel(ALERT_NOTIFICATION_ID)
@@ -193,6 +228,8 @@ class BlockingForegroundService : Service() {
         val reason = when {
             !accessibilityOk && !hasBackgroundLocation -> "Accessibility and background location were disabled."
             !accessibilityOk -> "Accessibility service was disabled."
+            !gpsEnabled -> "Device Location (GPS) is turned off."
+            PermissionUtils.hasOnlyCoarseLocation(this) -> "Precise location is required for small zones."
             else -> "Background location permission was disabled."
         }
         Timber.w("Protection degraded: $reason")
@@ -250,13 +287,33 @@ class BlockingForegroundService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ALERT_NOTIFICATION_ID = 1002
         const val ACTION_STOP = "com.focuslock.action.STOP_PROTECTION"
-        private const val LOCATION_REFRESH_INTERVAL_MS = 120_000L
+        const val ACTION_SYNC_RULES = "com.focuslock.action.SYNC_RULES"
+        const val ACTION_VERIFY_LOCATION = "com.focuslock.action.VERIFY_LOCATION"
+        private const val LOCATION_REFRESH_INTERVAL_MS = 60_000L
 
         fun start(context: Context) {
             runCatching {
                 val intent = Intent(context, BlockingForegroundService::class.java)
                 context.startForegroundService(intent)
             }.onFailure { Timber.w(it, "Could not start BlockingForegroundService") }
+        }
+
+        fun syncRules(context: Context) {
+            runCatching {
+                val intent = Intent(context, BlockingForegroundService::class.java).apply {
+                    action = ACTION_SYNC_RULES
+                }
+                context.startForegroundService(intent)
+            }.onFailure { Timber.w(it, "Could not sync rules in BlockingForegroundService") }
+        }
+
+        fun verifyLocation(context: Context) {
+            runCatching {
+                val intent = Intent(context, BlockingForegroundService::class.java).apply {
+                    action = ACTION_VERIFY_LOCATION
+                }
+                context.startForegroundService(intent)
+            }.onFailure { Timber.w(it, "Could not wake BlockingForegroundService for location verification") }
         }
 
         fun stop(context: Context) {

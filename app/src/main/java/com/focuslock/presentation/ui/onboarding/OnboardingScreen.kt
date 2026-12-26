@@ -77,9 +77,22 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     val context = LocalContext.current
     val pageIndex = remember { mutableIntStateOf(0) }
 
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) { grants ->
+        val fineGranted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        // Android 11+ silently denies background location if requested together with fine location.
+        // Request it as a separate step right after fine location is granted.
+        if (fineGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            !com.focuslock.util.PermissionUtils.hasBackgroundLocation(context)
+        ) {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -89,18 +102,23 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         listOf(
             PermissionPage(
                 title = "Location access",
-                description = "Activates rules when you enter a chosen place. Uses low-power geofencing, not continuous GPS polling.",
+                description = "Activates rules when you enter a chosen place. Choose Precise and then \"Allow all the time\" for reliable 25m zones.",
                 actionLabel = "Grant location",
                 icon = Icons.Rounded.LocationOn,
-                action = {
-                    val perms = mutableListOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        perms.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                action = { ctx ->
+                    if (com.focuslock.util.PermissionUtils.hasFineLocation(ctx) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        !com.focuslock.util.PermissionUtils.hasBackgroundLocation(ctx)
+                    ) {
+                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    } else {
+                        locationLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
                     }
-                    locationLauncher.launch(perms.toTypedArray())
                 }
             ),
             PermissionPage(

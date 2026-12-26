@@ -4,11 +4,15 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.focuslock.service.BlockingAccessibilityService
 
 object PermissionUtils {
@@ -46,6 +50,26 @@ object PermissionUtils {
 
     fun hasFineLocation(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun hasCoarseLocation(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun hasOnlyCoarseLocation(context: Context): Boolean =
+        hasCoarseLocation(context) && !hasFineLocation(context)
+
+    fun isLocationServicesEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return runCatching { LocationManagerCompat.isLocationEnabled(lm) }.getOrDefault(false)
+    }
+
+    fun isLocationFullyReady(context: Context): Boolean =
+        hasBackgroundLocation(context) && isLocationServicesEnabled(context)
+
+    fun appSettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+
+    fun locationSourceSettingsIntent(): Intent =
+        Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
 
     fun hasUsageAccess(context: Context): Boolean = isUsageAccessGranted(context)
 

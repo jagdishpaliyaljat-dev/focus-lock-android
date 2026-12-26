@@ -90,6 +90,12 @@ class BlockingStateStore @Inject constructor(
         scope.launch {
             ruleRepository.getEnabledRules().collectLatest { rules ->
                 rulesSnapshot = rules
+                val validIds = rules.mapTo(mutableSetOf()) { it.id }
+                val geoChanged = geofenceActiveRuleIds.retainAll(validIds)
+                val wifiChanged = wifiActiveRuleIds.retainAll(validIds)
+                if (geoChanged || wifiChanged) {
+                    emitLocationUnion()
+                }
                 refresh()
             }
         }

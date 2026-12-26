@@ -200,6 +200,8 @@ fun RulesScreen(
                             RuleCard(
                                 rule = rule,
                                 atLocation = rule.id in state.locationActiveIds,
+                                distanceMeters = state.ruleDistancesMeters[rule.id],
+                                fixAccuracyMeters = state.lastFixAccuracyMeters,
                                 pendingChange = state.pendingChangesByRuleId[rule.id],
                                 onCancelPending = { viewModel.cancelPendingChange(rule.id) },
                                 onToggle = { viewModel.toggleRule(rule.id, it) },
@@ -277,6 +279,8 @@ fun RulesScreen(
 private fun RuleCard(
     rule: Rule,
     atLocation: Boolean,
+    distanceMeters: Float?,
+    fixAccuracyMeters: Float?,
     pendingChange: PendingRuleChangeEntity?,
     onCancelPending: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -307,7 +311,20 @@ private fun RuleCard(
         add(if (isAllowlist) "Only ${rule.blockedAppPackages.size} allowed" else "${rule.blockedAppPackages.size} blocked")
         val siteCount = rule.blockedDomains.size + rule.blockedKeywords.size
         if (siteCount > 0) add("$siteCount web")
-        add(if (isScheduleOnly) "Anywhere" else "${rule.radiusMeters}m")
+        if (isScheduleOnly) {
+            add("Anywhere")
+        } else {
+            add("${rule.radiusMeters}m")
+            if (rule.isEnabled && distanceMeters != null) {
+                val distLabel = if (distanceMeters >= 1000f) {
+                    "${"%.1f".format(distanceMeters / 1000f)}km away"
+                } else {
+                    "${distanceMeters.toInt()}m away"
+                }
+                val accLabel = fixAccuracyMeters?.takeIf { it > 0f }?.let { " (±${it.toInt()}m)" }.orEmpty()
+                add("$distLabel$accLabel")
+            }
+        }
     }.joinToString(" · ")
 
     FocusCard(

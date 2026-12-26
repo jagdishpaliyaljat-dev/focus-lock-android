@@ -261,10 +261,25 @@ fun RuleEditorScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Minimum 10m. Smaller radius is stricter; GPS accuracy varies by signal.",
+                            text = "Small zones (10–25m) use a 100m wake-up geofence plus high-accuracy GPS verification. Add Wi-Fi below for instant indoor backup.",
                             style = MaterialTheme.typography.bodySmall,
                             color = P.muted
                         )
+                        val locationWarning = when {
+                            !com.focuslock.util.PermissionUtils.isLocationServicesEnabled(context) ->
+                                "Device Location (GPS) is OFF — turn it on for place rules to work."
+                            com.focuslock.util.PermissionUtils.hasOnlyCoarseLocation(context) ->
+                                "Only Approximate location is granted — enable Precise location in Settings for 25m zones."
+                            !com.focuslock.util.PermissionUtils.hasFineLocation(context) ->
+                                "Precise location permission is missing — grant it on the map or in Settings."
+                            !com.focuslock.util.PermissionUtils.hasBackgroundLocation(context) ->
+                                "Set location permission to \"Allow all the time\" in Settings so rules trigger in the background."
+                            else -> null
+                        }
+                        if (locationWarning != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Notice(text = locationWarning, tone = NoticeTone.Warm)
+                        }
                     } else {
                         Spacer(Modifier.height(10.dp))
                         Text(

@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,10 +54,14 @@ import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusButton
 import com.focuslock.presentation.ui.components.FocusChip
 import com.focuslock.presentation.ui.components.Hairline
+import com.focuslock.presentation.ui.components.Notice
+import com.focuslock.presentation.ui.components.NoticeTone
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
+import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.util.PermissionUtils
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -82,12 +87,16 @@ fun MapPickerScreen(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
 
-    var lat by remember { mutableDoubleStateOf(if (initialLat == 0.0) 20.5937 else initialLat) }
-    var lng by remember { mutableDoubleStateOf(if (initialLng == 0.0) 78.9629 else initialLng) }
+    val hasInitialCoords = initialLat != 0.0 || initialLng != 0.0
+    var lat by remember { mutableDoubleStateOf(if (!hasInitialCoords) 20.5937 else initialLat) }
+    var lng by remember { mutableDoubleStateOf(if (!hasInitialCoords) 78.9629 else initialLng) }
     var radius by remember { mutableIntStateOf(initialRadius.coerceIn(10, 500)) }
     var locating by remember { mutableStateOf(false) }
     var fixAccuracy by remember { mutableStateOf<Float?>(null) }
+    var gpsStatusHint by remember { mutableStateOf<String?>(null) }
+    var locateJob by remember { mutableStateOf<Job?>(null) }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -95,67 +104,86 @@ fun MapPickerScreen(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var pendingLocateAfterGrant by remember { mutableStateOf(false) }
+
+    val controller = remember {
+        OsmMapController(context, lat, lng, radius, hasInitialCoords) { newLat, newLng ->
+            lat = newLat
+            lng = newLng
+            fixAccuracy = null
+            gpsStatusHint = null
+        }
+    }
+
+    fun moveToCurrentLocation() {
+        if (!PermissionUtils.isLocationServicesEnabled(context)) {
+            gpsStatusHint = "Device Location (GPS) is turned off. Turn it on to pin your exact spot."
+            return
+        }
+        locating = true
+        gpsStatusHint = null
+        locateJob?.cancel()
+        locateJob = scope.launch {
+            val sample = LocationStateRefresher.fetchAccurateFix(
+                context = context,
+                maxSamples = 4,
+                timeoutMs = 10_000L
+            )
+            locating = false
+            if (sample != null) {
+                lat = sample.latitude
+                lng = sample.longitude
+                fixAccuracy = sample.accuracyMeters.takeIf { it > 0f }
+                val targetZoom = recommendedZoomForRadius(radius)
+                controller.moveTo(sample.latitude, sample.longitude, targetZoom)
+                controller.update(sample.latitude, sample.longitude, radius, fixAccuracy)
+                gpsStatusHint = when {
+                    PermissionUtils.hasOnlyCoarseLocation(context) ->
+                        "Approximate location only — enable Precise location for ${radius}m accuracy."
+                    sample.accuracyMeters > radius ->
+                        "GPS accuracy (±${sample.accuracyMeters.toInt()}m) is wider than ${radius}m. Move near a window or tap the map to fine-tune."
+                    else -> null
+                }
+            } else {
+                gpsStatusHint = "Could not get a GPS fix yet. Try moving near a window or tap the map."
+            }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        hasLocationPermission = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-    }
-
-    val controller = remember {
-        OsmMapController(context, lat, lng, radius) { newLat, newLng ->
-            lat = newLat
-            lng = newLng
-            fixAccuracy = null
+        hasLocationPermission = granted
+        if (granted && pendingLocateAfterGrant) {
+            pendingLocateAfterGrant = false
+            moveToCurrentLocation()
         }
     }
 
     DisposableEffect(controller) {
         controller.onResume()
         onDispose {
+            locateJob?.cancel()
             controller.onPause()
             controller.onDetach()
         }
     }
 
-    fun moveToCurrentLocation() {
-        if (!hasLocationPermission) {
-            permissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-            return
-        }
-        locating = true
-        val fused = LocationServices.getFusedLocationProviderClient(context)
-        val token = com.google.android.gms.tasks.CancellationTokenSource().token
-        fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token)
-            .addOnSuccessListener { loc ->
-                locating = false
-                if (loc != null && !com.focuslock.service.location.LocationStateRefresher.isMock(loc)) {
-                    lat = loc.latitude
-                    lng = loc.longitude
-                    fixAccuracy = loc.accuracy.takeIf { it > 0f }
-                    controller.moveTo(loc.latitude, loc.longitude)
-                    controller.mapView.controller.setZoom(18.0)
-                }
-            }
-            .addOnFailureListener { locating = false }
-    }
-
     LaunchedEffect(Unit) {
         if (!hasLocationPermission) {
+            pendingLocateAfterGrant = !hasInitialCoords
             permissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION
                 )
             )
-        } else if (initialLat == 0.0 && initialLng == 0.0) {
+        } else if (!hasInitialCoords) {
             moveToCurrentLocation()
+        } else if (PermissionUtils.hasOnlyCoarseLocation(context)) {
+            gpsStatusHint = "Approximate location only — enable Precise location for ${radius}m accuracy."
         }
     }
 
@@ -188,8 +216,20 @@ fun MapPickerScreen(
                 )
             }
             CompactButton(
-                text = if (locating) "Locating…" else "My location",
-                onClick = { moveToCurrentLocation() },
+                text = if (locating) "Refining…" else "My location",
+                onClick = {
+                    if (!hasLocationPermission) {
+                        pendingLocateAfterGrant = true
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else {
+                        moveToCurrentLocation()
+                    }
+                },
                 icon = Icons.Rounded.MyLocation,
                 dark = true
             )
@@ -212,7 +252,7 @@ fun MapPickerScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     AndroidView(
                         factory = { controller.mapView },
-                        update = { controller.update(lat, lng, radius) },
+                        update = { controller.update(lat, lng, radius, fixAccuracy) },
                         modifier = Modifier.fillMaxSize()
                     )
                     Surface(
@@ -224,7 +264,7 @@ fun MapPickerScreen(
                         border = BorderStroke(1.dp, P.heroLine)
                     ) {
                         Text(
-                            text = "Tap the map to move the pin",
+                            text = if (locating) "Averaging GPS fixes for best accuracy…" else "Tap the map to move the pin",
                             color = P.onHero,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -247,6 +287,10 @@ fun MapPickerScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
+                    if (gpsStatusHint != null) {
+                        Notice(text = gpsStatusHint!!, tone = NoticeTone.Warm)
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -259,10 +303,10 @@ fun MapPickerScreen(
                                     append("${"%.5f".format(lat)}, ${"%.5f".format(lng)}")
                                     fixAccuracy?.let { acc ->
                                         append(" · ")
-                                        append(com.focuslock.service.location.LocationStateRefresher.accuracyQualityLabel(acc))
+                                        append(LocationStateRefresher.accuracyQualityLabel(acc))
                                     }
                                 },
-                                color = if (fixAccuracy != null && fixAccuracy!! <= 15f) P.accentDeep else P.muted,
+                                color = if (fixAccuracy != null && fixAccuracy!! <= radius.coerceAtLeast(15).toFloat()) P.accentDeep else P.muted,
                                 style = MaterialTheme.typography.bodySmall.tabular()
                             )
                         }
@@ -284,7 +328,11 @@ fun MapPickerScreen(
                                 selected = radius == option,
                                 onClick = {
                                     radius = option
-                                    controller.update(lat, lng, option)
+                                    controller.update(lat, lng, option, fixAccuracy)
+                                    controller.setZoomForRadius(option)
+                                    gpsStatusHint = fixAccuracy?.takeIf { it > option }?.let { acc ->
+                                        "GPS accuracy (±${acc.toInt()}m) is wider than ${option}m. Move near a window or tap the map to fine-tune."
+                                    }
                                 }
                             )
                         }
@@ -310,28 +358,49 @@ fun MapPickerScreen(
     }
 }
 
+internal fun recommendedZoomForRadius(radiusMeters: Int): Double = when {
+    radiusMeters <= 15 -> 19.5
+    radiusMeters <= 30 -> 19.0
+    radiusMeters <= 60 -> 18.0
+    radiusMeters <= 120 -> 17.0
+    radiusMeters <= 250 -> 16.0
+    else -> 15.0
+}
+
 private class OsmMapController(
     context: Context,
     initialLat: Double,
     initialLng: Double,
     initialRadius: Int,
+    hasInitialCoords: Boolean,
     private val onTap: (Double, Double) -> Unit
 ) {
     val mapView: MapView
     private val marker: Marker
     private val radiusPolygon: Polygon
+    private val accuracyPolygon: Polygon
     private var center = GeoPoint(initialLat, initialLng)
     private var radiusMeters = initialRadius.toDouble()
 
     init {
         configureOsmdroid(context)
+        val startZoom = if (hasInitialCoords) recommendedZoomForRadius(initialRadius) else 5.0
         mapView = MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            maxZoomLevel = 20.0
             zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(15.0)
+            controller.setZoom(startZoom)
             controller.setCenter(center)
         }
+
+        accuracyPolygon = Polygon(mapView).apply {
+            fillPaint.color = 0x1A2563EB
+            outlinePaint.color = 0x662563EB
+            outlinePaint.strokeWidth = 2f
+            isEnabled = false
+        }
+        mapView.overlays.add(accuracyPolygon)
 
         radiusPolygon = Polygon(mapView).apply {
             fillPaint.color = 0x2E1B7F56
@@ -365,18 +434,33 @@ private class OsmMapController(
         )
     }
 
-    fun update(lat: Double, lng: Double, radius: Int) {
+    fun update(lat: Double, lng: Double, radius: Int, accuracyMeters: Float?) {
         center = GeoPoint(lat, lng)
         radiusMeters = radius.toDouble()
         marker.position = center
         marker.snippet = "Radius ${radius}m"
         radiusPolygon.setPoints(circlePoints(center, radiusMeters))
+        if (accuracyMeters != null && accuracyMeters > 0f) {
+            accuracyPolygon.isEnabled = true
+            accuracyPolygon.setPoints(circlePoints(center, accuracyMeters.toDouble()))
+        } else {
+            accuracyPolygon.isEnabled = false
+            accuracyPolygon.setPoints(emptyList())
+        }
         mapView.invalidate()
     }
 
-    fun moveTo(lat: Double, lng: Double) {
-        mapView.controller.setZoom(16.0)
-        mapView.controller.animateTo(GeoPoint(lat, lng))
+    fun moveTo(lat: Double, lng: Double, zoom: Double) {
+        val target = GeoPoint(lat, lng)
+        mapView.controller.setZoom(zoom)
+        mapView.controller.setCenter(target)
+        mapView.invalidate()
+    }
+
+    fun setZoomForRadius(radius: Int) {
+        mapView.controller.setZoom(recommendedZoomForRadius(radius))
+        mapView.controller.setCenter(center)
+        mapView.invalidate()
     }
 
     fun onResume() = mapView.onResume()

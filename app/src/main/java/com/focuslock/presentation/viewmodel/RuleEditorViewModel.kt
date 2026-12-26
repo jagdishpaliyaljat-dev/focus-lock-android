@@ -153,9 +153,12 @@ class RuleEditorViewModel @Inject constructor(
         val lat = if (isScheduleOnly) s.latitude.toDoubleOrNull() ?: 0.0 else s.latitude.toDoubleOrNull()
         val lng = if (isScheduleOnly) s.longitude.toDoubleOrNull() ?: 0.0 else s.longitude.toDoubleOrNull()
         val radius = if (isScheduleOnly) s.radiusMeters.toIntOrNull()?.coerceIn(10, 500) ?: 10 else s.radiusMeters.toIntOrNull()
+        val hasValidCoords = com.focuslock.service.location.GeofenceManager.isValidCoordinate(lat ?: 0.0, lng ?: 0.0)
+        val hasWifi = s.wifiSsid.trim().isNotBlank()
         when {
             s.name.isBlank() -> { _uiState.value = s.copy(error = "Name is required"); return }
             !isScheduleOnly && (lat == null || lng == null) -> { _uiState.value = s.copy(error = "Invalid coordinates"); return }
+            !isScheduleOnly && !hasValidCoords && !hasWifi -> { _uiState.value = s.copy(error = "Pick a location on the map or enter a Wi-Fi SSID"); return }
             !isScheduleOnly && (radius == null || radius !in 10..500) -> { _uiState.value = s.copy(error = "Radius must be between 10m and 500m"); return }
             isScheduleOnly && s.selectedDays.isEmpty() -> { _uiState.value = s.copy(error = "Pick at least one day for a schedule-only rule"); return }
         }
@@ -233,7 +236,9 @@ class RuleEditorViewModel @Inject constructor(
             val toSave = candidate.copy(weakenedAt = null)
             pendingRuleChangeManager.cancelForRule(toSave.id)
             ruleRepository.saveRule(toSave)
+            locationStateRefresher.resetRuleState(toSave.id)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+            locationStateRefresher.onRulesChanged()
             if (!isScheduleOnly) {
                 locationStateRefresher.requestRefresh(freshFix = true)
             }

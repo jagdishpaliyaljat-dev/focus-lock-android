@@ -26,6 +26,8 @@ data class RulesUiState(
     val rules: List<Rule> = emptyList(),
     val locationActiveIds: Set<String> = emptySet(),
     val pendingChangesByRuleId: Map<String, PendingRuleChangeEntity> = emptyMap(),
+    val ruleDistancesMeters: Map<String, Float> = emptyMap(),
+    val lastFixAccuracyMeters: Float? = null,
     val isLoading: Boolean = true
 )
 
@@ -45,17 +47,24 @@ class RulesViewModel @Inject constructor(
     val uiState: StateFlow<RulesUiState> = combine(
         ruleRepository.getAllRules(),
         blockingStateStore.locationActiveRuleIdsFlow,
-        pendingRuleChangeManager.observeAll()
-    ) { rules, locationIds, pending ->
+        pendingRuleChangeManager.observeAll(),
+        locationStateRefresher.diagnosticFlow
+    ) { rules, locationIds, pending, diagnostic ->
         RulesUiState(
             rules = rules,
             locationActiveIds = locationIds,
             pendingChangesByRuleId = pending.associateBy { it.ruleId },
+            ruleDistancesMeters = diagnostic.ruleDistancesMeters,
+            lastFixAccuracyMeters = diagnostic.lastSample?.accuracyMeters,
             isLoading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RulesUiState())
 
     fun clearMessage() { _message.value = null }
+
+    fun refreshLocation() {
+        locationStateRefresher.requestRefresh(freshFix = true)
+    }
 
     fun cancelPendingChange(ruleId: String) {
         viewModelScope.launch {
@@ -75,7 +84,9 @@ class RulesViewModel @Inject constructor(
             if (!existing.isEnabled) {
                 ruleRepository.deleteRule(id)
                 pendingRuleChangeManager.cancelForRule(id)
+                locationStateRefresher.resetRuleState(id)
                 geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+                locationStateRefresher.onRulesChanged()
                 _message.value = "Disabled rule deleted."
                 return@launch
             }
@@ -102,7 +113,9 @@ class RulesViewModel @Inject constructor(
             // Re-enabling cancels any pending disable/delete immediately.
             pendingRuleChangeManager.cancelForRule(id)
             ruleRepository.setRuleEnabled(id, true)
+            locationStateRefresher.resetRuleState(id)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+            locationStateRefresher.onRulesChanged()
             locationStateRefresher.requestRefresh(freshFix = true)
         }
     }

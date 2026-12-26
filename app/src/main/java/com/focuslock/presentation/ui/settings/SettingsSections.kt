@@ -92,9 +92,20 @@ fun SystemHealthCard(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var tick by remember { mutableStateOf(0) }
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { tick++ }
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { tick++ }
+    ) { grants ->
+        tick++
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            !PermissionUtils.hasBackgroundLocation(context)
+        ) {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -108,7 +119,17 @@ fun SystemHealthCard(
         val accessibility = PermissionUtils.isAccessibilityEnabled(context)
         val overlay = PermissionUtils.hasOverlayPermission(context)
         val usage = PermissionUtils.hasUsageAccess(context)
-        val location = PermissionUtils.hasFineLocation(context)
+        val hasFine = PermissionUtils.hasFineLocation(context)
+        val hasBg = PermissionUtils.hasBackgroundLocation(context)
+        val gpsOn = PermissionUtils.isLocationServicesEnabled(context)
+        val locationReady = hasFine && hasBg && gpsOn
+        val locationSubtitle = when {
+            !hasFine && PermissionUtils.hasOnlyCoarseLocation(context) -> "Enable Precise location for small zones"
+            !hasFine -> "Grant Precise location access"
+            !hasBg -> "Set location to \"Allow all the time\""
+            !gpsOn -> "Turn on device Location (GPS)"
+            else -> "Precise & background ready"
+        }
         val battery = PermissionUtils.isBatteryOptimizationIgnored(context)
         val vpn = android.net.VpnService.prepare(context) == null
         listOf(
@@ -121,8 +142,21 @@ fun SystemHealthCard(
             HealthCheck("Usage access", "Enforces daily app time caps", usage, Icons.Rounded.Schedule) {
                 context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             },
-            HealthCheck("Location", "Activates place-based rules", location, Icons.Rounded.LocationOn) {
-                locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            HealthCheck("Location", locationSubtitle, locationReady, Icons.Rounded.LocationOn) {
+                when {
+                    !hasFine -> locationLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    )
+                    !hasBg -> runCatching {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        } else {
+                            context.startActivity(PermissionUtils.appSettingsIntent(context))
+                        }
+                    }.onFailure { context.startActivity(PermissionUtils.appSettingsIntent(context)) }
+                    !gpsOn -> runCatching { context.startActivity(PermissionUtils.locationSourceSettingsIntent()) }
+                        .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                }
             },
             HealthCheck("Battery unrestricted", "Prevents OS from killing protection", battery, Icons.Rounded.BatteryChargingFull) {
                 runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
