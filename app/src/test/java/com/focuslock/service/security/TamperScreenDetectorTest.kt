@@ -73,4 +73,48 @@ class TamperScreenDetectorTest {
         assertTrue(TamperScreenDetector.isOemSecurityPackage("com.miui.securitycenter"))
         assertTrue(TamperScreenDetector.isOemSecurityPackage("com.coloros.safecenter"))
     }
+
+    @Test
+    fun allowsFocusLockUpdateDialogAndStagingLoader() {
+        assertTrue(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.android.packageinstaller.InstallStart",
+                visibleTexts = listOf("Staging app...")
+            )
+        )
+        assertTrue(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.android.packageinstaller.PackageInstallerActivity",
+                visibleTexts = listOf("Focus Lock", "Do you want to update this app?", "Update", "Cancel")
+            )
+        )
+        assertTrue(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.google.android.packageinstaller.InstallSuccess",
+                visibleTexts = listOf("Focus Lock", "App installed.", "Done", "Open")
+            )
+        )
+    }
+
+    @Test
+    fun blocksFocusLockUninstallAndUnrelatedInstallerDialogs() {
+        assertFalse(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.android.packageinstaller.UninstallerActivity",
+                visibleTexts = listOf("Focus Lock", "Do you want to uninstall this app?", "Uninstall")
+            )
+        )
+        assertFalse(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.android.packageinstaller.PackageInstallerActivity",
+                visibleTexts = listOf("Focus Lock", "Uninstall", "Cancel")
+            )
+        )
+        assertFalse(
+            TamperScreenDetector.isFocusLockUpdateScreen(
+                className = "com.android.packageinstaller.PackageInstallerActivity",
+                visibleTexts = listOf("Some Other App", "Do you want to install this app?", "Install")
+            )
+        )
+    }
 }

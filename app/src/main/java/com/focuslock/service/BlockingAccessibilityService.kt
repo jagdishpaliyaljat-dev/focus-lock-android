@@ -104,11 +104,15 @@ class BlockingAccessibilityService : AccessibilityService() {
 
         refreshStateIfStale()
 
-        // 1. Uninstall protection: block pure package installers outright, but in Settings
-        //    and OEM security/battery apps block ONLY sensitive anti-tamper sub-pages so
-        //    Wi-Fi, Bluetooth, Hotspot, and Battery Unrestricted settings still work.
+        // 1. Uninstall protection: block uninstall/installer flows, except Focus Lock's own
+        //    update dialog. In Settings and OEM security/battery apps block ONLY sensitive
+        //    anti-tamper sub-pages so Wi-Fi, Bluetooth, Hotspot, and Battery settings still work.
         val uninstallProtectionActive = blockingStateStore.isUninstallProtectionActive()
         if (uninstallProtectionActive && isInstaller) {
+            val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
+            if (TamperScreenDetector.isFocusLockUpdateScreen(event.className?.toString(), texts)) {
+                return
+            }
             bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Uninstall protection (installer)")
             return
         }

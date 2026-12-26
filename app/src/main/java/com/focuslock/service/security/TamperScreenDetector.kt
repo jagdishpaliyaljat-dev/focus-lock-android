@@ -57,6 +57,37 @@ object TamperScreenDetector {
     }
 
     /**
+     * Allows updating Focus Lock via the system Package Installer while keeping all
+     * uninstall dialogs strictly blocked. Also permits the brief staging/loading screen
+     * shown before the "Update Focus Lock?" confirmation prompt appears.
+     */
+    fun isFocusLockUpdateScreen(className: String?, visibleTexts: List<String>): Boolean {
+        val cls = className?.lowercase().orEmpty()
+        val combined = visibleTexts.joinToString(" ").lowercase()
+
+        if (cls.contains("uninstall")) return false
+        val uninstallKeywords = listOf(
+            "uninstall", "remove this app", "delete this app", "do you want to delete", "deactivate"
+        )
+        if (uninstallKeywords.any { combined.contains(it) }) return false
+
+        val isStagingLoader = cls.contains("installstaging") ||
+            cls.contains("installstart") ||
+            combined.contains("staging app") ||
+            combined.contains("getting app ready")
+        if (isStagingLoader) return true
+
+        val mentionsFocusLock = combined.contains("focus lock") || combined.contains("com.focuslock")
+        if (!mentionsFocusLock) return false
+
+        val updateKeywords = listOf(
+            "update", "updating", "install", "installing", "installed",
+            "app not installed", "conflict", "open", "done"
+        )
+        return updateKeywords.any { combined.contains(it) }
+    }
+
+    /**
      * Checks whether the current Settings window appears to be a sensitive anti-tamper screen
      * (Focus Lock App Info / Force Stop / Clear Data / Uninstall, Device Admin, Accessibility
      * disable flow, Date & Time, or Developer Options).
