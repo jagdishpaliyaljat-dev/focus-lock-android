@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.focuslock.R
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.data.repository.RuleRepository
@@ -22,11 +23,16 @@ import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.vpn.BlocklistManager
 import com.focuslock.service.vpn.DnsPacket
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.FileInputStream
@@ -54,9 +60,11 @@ class FilteringVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
     private var executor: ExecutorService = Executors.newFixedThreadPool(WORKER_THREADS)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Uncaught coroutine error in FilteringVpnService")
+    }
+    private var scope: CoroutineScope = newScope()
 
-    @Volatile private var upstreamDns: String = CLEANBROWSING_FAMILY_DNS
     @Volatile private var emergencyUnlockUntilElapsed: Long = 0L
 
     private val recentLoggedDomains = ConcurrentHashMap<String, Long>()
@@ -70,9 +78,13 @@ class FilteringVpnService : VpnService() {
 
     private data class CachedDnsResponse(val payload: ByteArray, val expiresAtElapsed: Long)
 
+    private fun newScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+
     override fun onCreate() {
         super.onCreate()
-        createChannel()
+        runCatching { createChannel() }
+            .onFailure { Timber.w(it, "Failed to create VPN notification channel") }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -80,33 +92,83 @@ class FilteringVpnService : VpnService() {
             stopVpn()
             return START_NOT_STICKY
         }
-        startForegroundSafe()
+        if (!startForegroundSafe()) {
+            _isRunning.value = false
+            _lastError.value = "Could not start VPN foreground service on this device."
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (running.get()) return START_STICKY
         startVpn()
         return START_STICKY
     }
 
-    private fun startForegroundSafe() {
+    override fun onTimeout(startId: Int) {
+        Timber.w("FilteringVpnService hit foreground timeout; stopping cleanly")
+        stopVpn()
+    }
+
+    private fun startForegroundSafe(): Boolean {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching {
+            val typedOk = runCatching {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
+                true
             }.onFailure {
-                runCatching { startForeground(NOTIFICATION_ID, notification) }
-            }
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+                Timber.w(it, "VPN startForeground(dataSync) failed; trying default")
+            }.getOrDefault(false)
+            if (typedOk) return true
         }
+        return runCatching {
+            startForeground(NOTIFICATION_ID, notification)
+            true
+        }.onFailure {
+            Timber.e(it, "VPN startForeground failed")
+        }.getOrDefault(false)
     }
 
     private fun startVpn() {
-        if (executor.isShutdown) {
+        if (executor.isShutdown || executor.isTerminated) {
             executor = Executors.newFixedThreadPool(WORKER_THREADS)
         }
+        if (!scope.isActive) {
+            scope = newScope()
+        }
+        _lastError.value = null
+
+        val builder = Builder()
+            .setSession("Focus Lock Filter")
+            .addAddress("10.0.0.2", 24)
+            .addDnsServer(VPN_DNS)
+            .addRoute(VPN_DNS, 32)
+            .setBlocking(true)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+        // Keep Focus Lock's own sockets outside the tunnel to avoid self-loops on strict OEM ROMs.
+        runCatching { builder.addDisallowedApplication(packageName) }
+
+        val fd = runCatching { builder.establish() }
+            .onFailure { Timber.e(it, "Exception establishing VPN interface") }
+            .getOrNull()
+        if (fd == null) {
+            Timber.e("Failed to establish VPN")
+            _isRunning.value = false
+            _lastError.value = "VPN could not start. Check that no other VPN is active and allow Focus Lock VPN."
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return
+        }
+
+        vpnInterface = fd
+        running.set(true)
+        _isRunning.value = true
+        Timber.i("FilteringVpnService started")
 
         // Cache emergency bypass timestamp so DNS packets never block on disk I/O.
         scope.launch {
@@ -126,25 +188,16 @@ class FilteringVpnService : VpnService() {
             }
         }
 
-        val builder = Builder()
-            .setSession("Focus Lock Filter")
-            .addAddress("10.0.0.2", 32)
-            .addDnsServer(VPN_DNS)
-            .addRoute(VPN_DNS, 32)
-            .setBlocking(true)
+        val startedLoop = runCatching {
+            executor.execute { runLoop(fd) }
+            true
+        }.onFailure {
+            Timber.e(it, "Failed to start VPN reader thread")
+        }.getOrDefault(false)
 
-        val fd = runCatching { builder.establish() }.getOrNull()
-        if (fd == null) {
-            Timber.e("Failed to establish VPN")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
+        if (!startedLoop) {
+            stopVpn()
         }
-        vpnInterface = fd
-        running.set(true)
-        Timber.i("FilteringVpnService started")
-
-        executor.execute { runLoop(fd) }
     }
 
     private fun runLoop(fd: ParcelFileDescriptor) {
@@ -163,12 +216,14 @@ class FilteringVpnService : VpnService() {
             // CRITICAL: copy packet bytes before handing off to a worker thread so the
             // next read() cannot overwrite this packet mid-parse.
             val packetCopy = packet.copyOf(length)
-            if (!executor.isShutdown) {
-                executor.execute {
-                    try {
-                        handlePacket(packetCopy, packetCopy.size, output)
-                    } catch (t: Throwable) {
-                        Timber.w(t, "DNS packet handling failed")
+            if (running.get() && !executor.isShutdown) {
+                runCatching {
+                    executor.execute {
+                        try {
+                            handlePacket(packetCopy, packetCopy.size, output)
+                        } catch (t: Throwable) {
+                            Timber.w(t, "DNS packet handling failed")
+                        }
                     }
                 }
             }
@@ -224,7 +279,8 @@ class FilteringVpnService : VpnService() {
                         expiresAtElapsed = SystemClock.elapsedRealtime() + DNS_CACHE_TTL_MS
                     )
                 }
-                forwarded ?: DnsPacket.buildNxDomainResponse(dnsPayload, dnsLength) ?: return
+                // Return SERVFAIL on transient upstream failures so browsers retry instead of caching NXDOMAIN.
+                forwarded ?: DnsPacket.buildServFailResponse(dnsPayload, dnsLength) ?: return
             }
         }
 
@@ -261,6 +317,7 @@ class FilteringVpnService : VpnService() {
             BlocklistManager.BlockReason.CUSTOM_DOMAIN,
             BlocklistManager.BlockReason.CUSTOM_KEYWORD -> BlockType.WEBSITE_ACCESS
         }
+        if (!scope.isActive) return
         scope.launch {
             runCatching {
                 blockLogRepository.logBlock(
@@ -276,21 +333,25 @@ class FilteringVpnService : VpnService() {
     }
 
     private fun forwardDns(payload: ByteArray): ByteArray? {
-        return try {
-            DatagramSocket().use { socket ->
-                protect(socket)
-                socket.soTimeout = 3000
-                val upstream = InetAddress.getByName(upstreamDns)
-                socket.send(DatagramPacket(payload, payload.size, upstream, 53))
-                val buf = ByteArray(4096)
-                val resp = DatagramPacket(buf, buf.size)
-                socket.receive(resp)
-                buf.copyOf(resp.length)
+        for (dnsIp in UPSTREAM_DNS_SERVERS) {
+            val result = try {
+                DatagramSocket().use { socket ->
+                    protect(socket)
+                    socket.soTimeout = UPSTREAM_TIMEOUT_MS
+                    val upstream = InetAddress.getByName(dnsIp)
+                    socket.send(DatagramPacket(payload, payload.size, upstream, 53))
+                    val buf = ByteArray(4096)
+                    val resp = DatagramPacket(buf, buf.size)
+                    socket.receive(resp)
+                    buf.copyOf(resp.length)
+                }
+            } catch (t: Throwable) {
+                Timber.w(t, "DNS forward failed for $dnsIp")
+                null
             }
-        } catch (t: Throwable) {
-            Timber.w(t, "DNS forward failed")
-            null
+            if (result != null) return result
         }
+        return null
     }
 
     private fun buildUdpResponse(srcIp: ByteArray, dstIp: ByteArray, srcPort: Int, dstPort: Int, dnsPayload: ByteArray): ByteArray {
@@ -367,19 +428,18 @@ class FilteringVpnService : VpnService() {
     }
 
     private fun stopVpn() {
-        if (!running.getAndSet(false)) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-            stopSelf()
-            return
-        }
+        val wasRunning = running.getAndSet(false)
+        _isRunning.value = false
         runCatching { vpnInterface?.close() }
         vpnInterface = null
         dnsCache.clear()
-        executor.shutdownNow()
+        runCatching { executor.shutdownNow() }
         scope.cancel()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
-        Timber.i("FilteringVpnService stopped")
+        if (wasRunning) {
+            Timber.i("FilteringVpnService stopped")
+        }
     }
 
     override fun onDestroy() {
@@ -388,6 +448,7 @@ class FilteringVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        _lastError.value = "VPN permission was revoked or replaced by another VPN."
         stopVpn()
         super.onRevoke()
     }
@@ -397,19 +458,39 @@ class FilteringVpnService : VpnService() {
         const val CHANNEL_ID = "focus_lock_vpn"
         const val NOTIFICATION_ID = 1003
         private const val VPN_DNS = "10.0.0.1"
-        private const val CLEANBROWSING_FAMILY_DNS = "185.228.168.168"
+        private val UPSTREAM_DNS_SERVERS = listOf(
+            "185.228.168.168", // CleanBrowsing Family primary
+            "185.228.169.168", // CleanBrowsing Family secondary
+            "1.1.1.3",         // Cloudflare Family (malware + adult)
+            "9.9.9.9"          // Quad9 fallback
+        )
+        private const val UPSTREAM_TIMEOUT_MS = 2_000
         private const val WORKER_THREADS = 4
         private const val MAX_DNS_CACHE_SIZE = 512
         private const val DNS_CACHE_TTL_MS = 60_000L
         private const val DOMAIN_LOG_THROTTLE_MS = 30_000L
 
-        fun prepareIntent(context: Context) = prepare(context)
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        private val _lastError = MutableStateFlow<String?>(null)
+        val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+        fun prepareIntent(context: Context) = runCatching { prepare(context) }.getOrNull()
+
+        fun clearError() {
+            _lastError.value = null
+        }
 
         fun start(context: Context) {
+            _lastError.value = null
             runCatching {
                 val intent = Intent(context, FilteringVpnService::class.java)
-                context.startForegroundService(intent)
-            }.onFailure { Timber.w(it, "Could not start FilteringVpnService") }
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure {
+                _lastError.value = "Could not start VPN service: ${it.message ?: "restricted by system"}"
+                Timber.w(it, "Could not start FilteringVpnService")
+            }
         }
 
         fun stop(context: Context) {

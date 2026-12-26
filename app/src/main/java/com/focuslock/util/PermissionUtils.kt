@@ -17,13 +17,16 @@ import com.focuslock.service.BlockingAccessibilityService
 
 object PermissionUtils {
     fun isAccessibilityEnabled(context: Context): Boolean {
-        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-        val enabled = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-        val expected = ComponentName(context, BlockingAccessibilityService::class.java).flattenToString()
-        return enabled.any {
-            val id = it.id
-            id == expected || id.endsWith("/.service.BlockingAccessibilityService") || id.contains(context.packageName)
-        }
+        return runCatching {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return false
+            val enabled = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            val expected = ComponentName(context, BlockingAccessibilityService::class.java).flattenToString()
+            enabled.any {
+                val id = it.id
+                id == expected || id.endsWith("/.service.BlockingAccessibilityService") || id.contains(context.packageName)
+            }
+        }.getOrDefault(false)
     }
 
     fun isUsageAccessGranted(context: Context): Boolean {
@@ -41,7 +44,7 @@ object PermissionUtils {
     }
 
     fun hasBackgroundLocation(context: Context): Boolean {
-        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val fine = hasFineLocation(context)
         val bg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
         } else true
@@ -49,10 +52,14 @@ object PermissionUtils {
     }
 
     fun hasFineLocation(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
 
     fun hasCoarseLocation(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
 
     fun hasOnlyCoarseLocation(context: Context): Boolean =
         hasCoarseLocation(context) && !hasFineLocation(context)
@@ -73,11 +80,57 @@ object PermissionUtils {
 
     fun hasUsageAccess(context: Context): Boolean = isUsageAccessGranted(context)
 
-    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+    fun hasOverlayPermission(context: Context): Boolean =
+        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            ?: return false
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
+        return runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                ?: return false
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrDefault(false)
+    }
+
+    fun safeStartActivity(
+        context: Context,
+        intent: Intent,
+        fallback: Intent? = null
+    ): Boolean {
+        val primaryOk = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (primaryOk) return true
+        if (fallback != null) {
+            return runCatching {
+                context.startActivity(fallback)
+                true
+            }.getOrDefault(false)
+        }
+        return false
+    }
+
+    /**
+     * Opens the direct "Ignore battery optimizations" dialog when possible, falling back
+     * gracefully to the system list, Focus Lock's App Info page, and finally general Settings.
+     */
+    fun openBatteryOptimizationSettings(context: Context): Boolean {
+        val intents = buildList {
+            if (!isBatteryOptimizationIgnored(context)) {
+                add(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }
+            add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            add(appSettingsIntent(context))
+            add(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in intents) {
+            if (safeStartActivity(context, intent)) return true
+        }
+        return false
     }
 }

@@ -11,7 +11,10 @@ object TamperScreenDetector {
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
         "com.miui.packageinstaller",
-        "com.samsung.android.packageinstaller",
+        "com.samsung.android.packageinstaller"
+    )
+
+    val OEM_SECURITY_PACKAGES = setOf(
         "com.miui.securitycenter",
         "com.coloros.safecenter",
         "com.oplus.securitypermission",
@@ -22,8 +25,36 @@ object TamperScreenDetector {
     fun isInstallerPackage(packageName: String): Boolean =
         packageName in UNINSTALL_INSTALLER_PACKAGES
 
+    fun isOemSecurityPackage(packageName: String): Boolean =
+        packageName in OEM_SECURITY_PACKAGES
+
     fun isSettingsPackage(packageName: String): Boolean =
         packageName == "com.android.settings" || packageName.endsWith(".settings")
+
+    /**
+     * Allows users to configure Battery Optimization / Unrestricted background usage
+     * without being bounced back by anti-tamper protection.
+     */
+    fun isBatterySettingsScreen(className: String?, visibleTexts: List<String>): Boolean {
+        val cls = className?.lowercase().orEmpty()
+        val combined = visibleTexts.joinToString(" ").lowercase()
+
+        val hasHardTamperAction = listOf(
+            "uninstall", "force stop", "clear storage", "clear data",
+            "device admin", "deactivate", "developer options", "automatic date"
+        ).any { combined.contains(it) }
+        if (hasHardTamperAction) return false
+
+        if (cls.contains("battery") || cls.contains("power") || cls.contains("autostart")) {
+            return true
+        }
+        val batteryKeywords = listOf(
+            "battery optimization", "battery usage", "optimize battery", "unrestricted",
+            "allow background activity", "don't optimize", "no restrictions",
+            "battery saver", "background power"
+        )
+        return batteryKeywords.any { combined.contains(it) }
+    }
 
     /**
      * Checks whether the current Settings window appears to be a sensitive anti-tamper screen
@@ -31,6 +62,8 @@ object TamperScreenDetector {
      * disable flow, Date & Time, or Developer Options).
      */
     fun isSensitiveSettingsScreen(className: String?, visibleTexts: List<String>): Boolean {
+        if (isBatterySettingsScreen(className, visibleTexts)) return false
+
         val cls = className?.lowercase().orEmpty()
         val combined = visibleTexts.joinToString(" ").lowercase()
 

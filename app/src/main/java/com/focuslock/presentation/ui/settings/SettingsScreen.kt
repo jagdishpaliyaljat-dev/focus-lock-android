@@ -60,6 +60,7 @@ import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.SettingsViewModel
 import com.focuslock.service.FilteringVpnService
+import com.focuslock.util.PermissionUtils
 
 @Composable
 fun SettingsScreen(
@@ -72,6 +73,8 @@ fun SettingsScreen(
     val activeRules by viewModel.activeRuleCount.collectAsStateWithLifecycle()
     val uninstallState by viewModel.uninstallProtection.collectAsStateWithLifecycle()
     val focusPrefs by viewModel.focusModePrefs.collectAsStateWithLifecycle()
+    val vpnRunning by FilteringVpnService.isRunning.collectAsStateWithLifecycle()
+    val vpnError by FilteringVpnService.lastError.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val vpnPrepareLauncher = rememberLauncherForActivityResult(
@@ -124,6 +127,10 @@ fun SettingsScreen(
                 Notice(text = message!!, tone = NoticeTone.Warm)
             }
 
+            if (vpnError != null) {
+                Notice(text = vpnError!!, tone = NoticeTone.Danger)
+            }
+
             // 1. System Health (auto-collapses when all ready)
             SystemHealthCard(
                 activeRules = activeRules,
@@ -134,24 +141,35 @@ fun SettingsScreen(
             GroupedSection(title = "Shields & Filtering") {
                 MinimalRow(
                     title = "Website & DNS filter",
-                    subtitle = "Adult sites, domains & keywords across browsers",
+                    subtitle = if (vpnRunning) {
+                        "Active · filtering adult sites, domains & keywords"
+                    } else {
+                        "Off · tap On to filter browsers on-device"
+                    },
                     icon = Icons.Rounded.VpnKey,
                     iconTint = P.accent,
                     iconBg = P.accentSoft,
                     trailing = {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CompactButton(
-                                text = "On",
+                                text = if (vpnRunning) "Active" else "On",
                                 accent = true,
                                 onClick = {
-                                    val prepare = android.net.VpnService.prepare(context)
-                                    if (prepare != null) vpnPrepareLauncher.launch(prepare)
-                                    else FilteringVpnService.start(context)
+                                    FilteringVpnService.clearError()
+                                    val prepare = runCatching { android.net.VpnService.prepare(context) }.getOrNull()
+                                    if (prepare != null) {
+                                        runCatching { vpnPrepareLauncher.launch(prepare) }
+                                    } else {
+                                        FilteringVpnService.start(context)
+                                    }
                                 }
                             )
                             CompactButton(
                                 text = "Off",
-                                onClick = { FilteringVpnService.stop(context) }
+                                onClick = {
+                                    FilteringVpnService.clearError()
+                                    FilteringVpnService.stop(context)
+                                }
                             )
                         }
                     }
@@ -183,7 +201,11 @@ fun SettingsScreen(
                     subtitle = "Mute blocked apps during focus sessions",
                     icon = Icons.Rounded.Notifications,
                     onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                        PermissionUtils.safeStartActivity(
+                            context,
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                            Intent(Settings.ACTION_SETTINGS)
+                        )
                     },
                     trailing = {
                         FocusToggle(

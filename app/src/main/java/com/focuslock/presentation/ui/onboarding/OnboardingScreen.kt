@@ -1,6 +1,7 @@
 package com.focuslock.presentation.ui.onboarding
 
 import android.Manifest
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -63,6 +64,8 @@ import com.focuslock.presentation.ui.components.ProgressTrack
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.receiver.DeviceAdminReceiver as AdminReceiver
+import com.focuslock.service.FilteringVpnService
+import com.focuslock.util.PermissionUtils
 
 data class PermissionPage(
     val title: String,
@@ -88,15 +91,23 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         // Android 11+ silently denies background location if requested together with fine location.
         // Request it as a separate step right after fine location is granted.
         if (fineGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            !com.focuslock.util.PermissionUtils.hasBackgroundLocation(context)
+            !PermissionUtils.hasBackgroundLocation(context)
         ) {
-            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            runCatching { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
         }
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    val vpnPrepareLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            FilteringVpnService.start(context)
+        }
+    }
 
     val pages = remember {
         listOf(
@@ -106,18 +117,20 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 actionLabel = "Grant location",
                 icon = Icons.Rounded.LocationOn,
                 action = { ctx ->
-                    if (com.focuslock.util.PermissionUtils.hasFineLocation(ctx) &&
+                    if (PermissionUtils.hasFineLocation(ctx) &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                        !com.focuslock.util.PermissionUtils.hasBackgroundLocation(ctx)
+                        !PermissionUtils.hasBackgroundLocation(ctx)
                     ) {
-                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        runCatching { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                     } else {
-                        locationLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
+                        runCatching {
+                            locationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
                             )
-                        )
+                        }
                     }
                 }
             ),
@@ -126,14 +139,26 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 description = "Detects the foreground app and blocks distractions when a rule is active. Never reads private content.",
                 actionLabel = "Open accessibility settings",
                 icon = Icons.Rounded.AccessibilityNew,
-                action = { ctx -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                action = { ctx ->
+                    PermissionUtils.safeStartActivity(
+                        ctx,
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                        Intent(Settings.ACTION_SETTINGS)
+                    )
+                }
             ),
             PermissionPage(
                 title = "Usage access",
                 description = "Enforces daily app time caps and on-device focus insights. Data stays strictly on this phone.",
                 actionLabel = "Open usage access",
                 icon = Icons.Rounded.Schedule,
-                action = { ctx -> ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                action = { ctx ->
+                    PermissionUtils.safeStartActivity(
+                        ctx,
+                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                        Intent(Settings.ACTION_SETTINGS)
+                    )
+                }
             ),
             PermissionPage(
                 title = "Display over apps",
@@ -141,16 +166,26 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 actionLabel = "Open overlay permission",
                 icon = Icons.Rounded.Layers,
                 action = { ctx ->
-                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                    ctx.startActivity(intent)
+                    PermissionUtils.safeStartActivity(
+                        ctx,
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")),
+                        PermissionUtils.appSettingsIntent(ctx)
+                    )
                 }
             ),
             PermissionPage(
                 title = "VPN service",
                 description = "Enables local DNS-level website blocking across browsers. Filtered on-device — no external VPN server.",
-                actionLabel = "Requested when you enable filtering",
+                actionLabel = "Enable DNS / VPN shield",
                 icon = Icons.Rounded.VpnKey,
-                action = { }
+                action = { ctx ->
+                    val prepare = runCatching { android.net.VpnService.prepare(ctx) }.getOrNull()
+                    if (prepare != null) {
+                        runCatching { vpnPrepareLauncher.launch(prepare) }
+                    } else {
+                        FilteringVpnService.start(ctx)
+                    }
+                }
             ),
             PermissionPage(
                 title = "Device admin",
@@ -163,20 +198,16 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                         putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
                         putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Focus Lock uses Device Admin to prevent uninstall during active focus sessions.")
                     }
-                    ctx.startActivity(intent)
+                    PermissionUtils.safeStartActivity(ctx, intent, PermissionUtils.appSettingsIntent(ctx))
                 }
             ),
             PermissionPage(
                 title = "Battery optimization",
                 description = "Exempt Focus Lock so geofencing and blocking stay alive in the background.",
-                actionLabel = "Open battery settings",
+                actionLabel = "Allow unrestricted battery",
                 icon = Icons.Rounded.BatteryChargingFull,
                 action = { ctx ->
-                    try {
-                        ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    } catch (_: Exception) {
-                        ctx.startActivity(Intent(Settings.ACTION_SETTINGS))
-                    }
+                    PermissionUtils.openBatteryOptimizationSettings(ctx)
                 }
             ),
             PermissionPage(
@@ -186,7 +217,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 icon = Icons.Rounded.Notifications,
                 action = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        runCatching { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
                     }
                 }
             )

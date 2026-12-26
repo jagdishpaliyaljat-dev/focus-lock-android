@@ -66,6 +66,19 @@ object DnsPacket {
         return out
     }
 
+    fun buildServFailResponse(query: ByteArray, queryLength: Int): ByteArray? {
+        if (queryLength < 12) return null
+        val out = query.copyOf(queryLength)
+        // Set QR=1, RD copied, RA=1, RCODE=2 (SERVFAIL) so clients retry instead of caching NXDOMAIN
+        val rd = (out[2].toInt() and 0x01)
+        out[2] = (0x80 or rd).toByte()
+        out[3] = 0x82.toByte()
+        out[6] = 0; out[7] = 0
+        out[8] = 0; out[9] = 0
+        out[10] = 0; out[11] = 0
+        return out
+    }
+
     fun buildAResponse(query: ByteArray, queryLength: Int, ipv4: String): ByteArray? {
         val q = parseQuery(query, queryLength) ?: return null
         if (queryLength < 12) return null

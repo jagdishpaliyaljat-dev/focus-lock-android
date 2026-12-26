@@ -1,6 +1,7 @@
 package com.focuslock.presentation.ui.settings
 
 import android.Manifest
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.presentation.ui.components.CompactButton
 import com.focuslock.presentation.ui.components.FocusCard
 import com.focuslock.presentation.ui.components.FocusChip
@@ -92,6 +94,16 @@ fun SystemHealthCard(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var tick by remember { mutableStateOf(0) }
+    val vpnRunning by FilteringVpnService.isRunning.collectAsStateWithLifecycle()
+
+    val vpnPrepareLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            FilteringVpnService.start(context)
+        }
+        tick++
+    }
     val backgroundLocationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { tick++ }
@@ -103,7 +115,7 @@ fun SystemHealthCard(
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
             !PermissionUtils.hasBackgroundLocation(context)
         ) {
-            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            runCatching { backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
         }
     }
 
@@ -115,7 +127,7 @@ fun SystemHealthCard(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val checks = remember(tick) {
+    val checks = remember(tick, vpnRunning) {
         val accessibility = PermissionUtils.isAccessibilityEnabled(context)
         val overlay = PermissionUtils.hasOverlayPermission(context)
         val usage = PermissionUtils.hasUsageAccess(context)
@@ -131,41 +143,67 @@ fun SystemHealthCard(
             else -> "Precise & background ready"
         }
         val battery = PermissionUtils.isBatteryOptimizationIgnored(context)
-        val vpn = android.net.VpnService.prepare(context) == null
+        val vpnPrepared = runCatching { android.net.VpnService.prepare(context) == null }.getOrDefault(false)
+        val vpnActive = vpnPrepared && vpnRunning
+        val vpnSubtitle = when {
+            vpnActive -> "Active · filtering adult & custom domains"
+            vpnPrepared -> "Permission granted · tap Fix to start"
+            else -> "Filters adult & custom domains"
+        }
         listOf(
             HealthCheck("Accessibility", "Blocks apps, Reels/Shorts & tamper pages", accessibility, Icons.Rounded.AccessibilityNew) {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                PermissionUtils.safeStartActivity(
+                    context,
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                    Intent(Settings.ACTION_SETTINGS)
+                )
             },
             HealthCheck("Overlay", "Displays lock & mindful pause screens", overlay, Icons.Rounded.Layers) {
-                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                PermissionUtils.safeStartActivity(
+                    context,
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+                    PermissionUtils.appSettingsIntent(context)
+                )
             },
             HealthCheck("Usage access", "Enforces daily app time caps", usage, Icons.Rounded.Schedule) {
-                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                PermissionUtils.safeStartActivity(
+                    context,
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                    Intent(Settings.ACTION_SETTINGS)
+                )
             },
             HealthCheck("Location", locationSubtitle, locationReady, Icons.Rounded.LocationOn) {
                 when {
-                    !hasFine -> locationLauncher.launch(
-                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-                    )
+                    !hasFine -> runCatching {
+                        locationLauncher.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        )
+                    }.onFailure { PermissionUtils.safeStartActivity(context, PermissionUtils.appSettingsIntent(context)) }
                     !hasBg -> runCatching {
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                             backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                         } else {
-                            context.startActivity(PermissionUtils.appSettingsIntent(context))
+                            PermissionUtils.safeStartActivity(context, PermissionUtils.appSettingsIntent(context))
                         }
-                    }.onFailure { context.startActivity(PermissionUtils.appSettingsIntent(context)) }
-                    !gpsOn -> runCatching { context.startActivity(PermissionUtils.locationSourceSettingsIntent()) }
-                        .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    }.onFailure { PermissionUtils.safeStartActivity(context, PermissionUtils.appSettingsIntent(context)) }
+                    !gpsOn -> PermissionUtils.safeStartActivity(
+                        context,
+                        PermissionUtils.locationSourceSettingsIntent(),
+                        Intent(Settings.ACTION_SETTINGS)
+                    )
                 }
             },
             HealthCheck("Battery unrestricted", "Prevents OS from killing protection", battery, Icons.Rounded.BatteryChargingFull) {
-                runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                    .onFailure { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                PermissionUtils.openBatteryOptimizationSettings(context)
             },
-            HealthCheck("DNS / VPN shield", "Filters adult & custom domains", vpn, Icons.Rounded.VpnKey) {
-                val prepare = android.net.VpnService.prepare(context)
-                if (prepare != null) context.startActivity(prepare)
-                else FilteringVpnService.start(context)
+            HealthCheck("DNS / VPN shield", vpnSubtitle, vpnActive, Icons.Rounded.VpnKey) {
+                val prepare = runCatching { android.net.VpnService.prepare(context) }.getOrNull()
+                if (prepare != null) {
+                    runCatching { vpnPrepareLauncher.launch(prepare) }
+                } else {
+                    FilteringVpnService.start(context)
+                    tick++
+                }
             }
         )
     }

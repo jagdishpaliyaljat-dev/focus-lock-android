@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.focuslock.R
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.data.repository.RuleRepository
@@ -26,6 +27,7 @@ import com.focuslock.service.location.WifiTriggerMonitor
 import com.focuslock.service.security.PendingRuleChangeManager
 import com.focuslock.util.PermissionUtils
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,7 +49,10 @@ class BlockingForegroundService : Service() {
     @Inject lateinit var blockLogRepository: BlockLogRepository
     @Inject lateinit var pendingRuleChangeManager: PendingRuleChangeManager
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Uncaught coroutine error in BlockingForegroundService")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var monitorJob: Job? = null
     private var lastTamperNoticeAt = 0L
 
@@ -55,8 +60,10 @@ class BlockingForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
-        wifiTriggerMonitor.start()
+        runCatching { createChannel() }
+            .onFailure { Timber.w(it, "Failed to create notification channels") }
+        runCatching { wifiTriggerMonitor.start() }
+            .onFailure { Timber.w(it, "Failed to start WifiTriggerMonitor") }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -64,7 +71,7 @@ class BlockingForegroundService : Service() {
         when (action) {
             ACTION_STOP -> {
                 locationStateRefresher.stopPrecisionTracking()
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -72,7 +79,13 @@ class BlockingForegroundService : Service() {
 
         // Re-evaluate desired foreground service types on every start/sync command so
         // granting fine location permission later upgrades dataSync -> dataSync|location.
-        startForegroundWithBestType()
+        // If Android forbids FGS startup right now (e.g. background/boot restrictions),
+        // stop cleanly instead of crashing with ForegroundServiceDidNotStartInTimeException.
+        if (!startForegroundWithBestType()) {
+            Timber.w("Stopping BlockingForegroundService because startForeground was disallowed")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         Timber.d("BlockingForegroundService started (action=${action ?: "START"})")
 
         if (action == ACTION_VERIFY_LOCATION) {
@@ -89,8 +102,9 @@ class BlockingForegroundService : Service() {
             monitorJob?.cancel()
             monitorJob = scope.launch {
                 // Apply any matured 24h pending rule changes immediately on startup.
-                val appliedInit = pendingRuleChangeManager.applyDueChanges()
-                syncLocationPipeline(freshFix = true)
+                val appliedInit = runCatching { pendingRuleChangeManager.applyDueChanges() }.getOrDefault(0)
+                runCatching { syncLocationPipeline(freshFix = true) }
+                    .onFailure { Timber.w(it, "Initial location sync failed") }
                 if (appliedInit > 0) {
                     blockingStateStore.refresh()
                 }
@@ -103,15 +117,17 @@ class BlockingForegroundService : Service() {
                     // Apply any delayed weakening/disable/delete rules whose 24h window matured.
                     if (now - lastPendingCheck >= 60_000L) {
                         lastPendingCheck = now
-                        val applied = pendingRuleChangeManager.applyDueChanges()
+                        val applied = runCatching { pendingRuleChangeManager.applyDueChanges() }.getOrDefault(0)
                         if (applied > 0) {
-                            syncLocationPipeline(freshFix = true)
+                            runCatching { syncLocationPipeline(freshFix = true) }
+                                .onFailure { Timber.w(it, "Location sync after pending change failed") }
                         }
                     }
 
                     // Single consolidated state refresh aligned to minute boundaries.
-                    blockingStateStore.refresh()
-                    checkTamper()
+                    runCatching { blockingStateStore.refresh() }
+                    runCatching { checkTamper() }
+                        .onFailure { Timber.w(it, "Tamper check failed") }
 
                     val hasLocationRules = blockingStateStore.hasEnabledLocationRules()
                     if (!hasLocationRules) {
@@ -132,8 +148,17 @@ class BlockingForegroundService : Service() {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int) {
+        Timber.w("BlockingForegroundService hit foreground timeout; stopping cleanly")
+        locationStateRefresher.stopPrecisionTracking()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     private suspend fun syncLocationPipeline(freshFix: Boolean) {
-        val initialRules = ruleRepository.getEnabledRulesSync()
+        val initialRules = runCatching { ruleRepository.getEnabledRulesSync() }
+            .onFailure { Timber.w(it, "Failed reading rules for location sync") }
+            .getOrDefault(emptyList())
         val locationRules = initialRules.filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
         if (locationRules.isNotEmpty()) {
             runCatching { geofenceManager.registerRules(locationRules) }
@@ -148,33 +173,44 @@ class BlockingForegroundService : Service() {
         }
     }
 
-    private fun startForegroundWithBestType() {
+    private fun startForegroundWithBestType(): Boolean {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val hasFine = PermissionUtils.hasFineLocation(this)
-            val desiredTypes = if (hasFine) {
+            // Request location FGS type only when both fine AND background location are granted,
+            // so background/boot restarts on Android 14+ never hit SecurityException.
+            val canUseLocationType = PermissionUtils.hasFineLocation(this) &&
+                PermissionUtils.hasBackgroundLocation(this)
+            val desiredTypes = if (canUseLocationType) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             }
-            runCatching {
+            val primaryOk = runCatching {
                 startForeground(NOTIFICATION_ID, notification, desiredTypes)
+                true
             }.onFailure { t ->
-                Timber.w(t, "Location FGS type unavailable; falling back to dataSync")
-                runCatching {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    )
-                }.onFailure { fallback ->
-                    Timber.e(fallback, "Unable to start foreground service")
-                }
-            }
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+                Timber.w(t, "Primary FGS type unavailable; falling back to dataSync")
+            }.getOrDefault(false)
+            if (primaryOk) return true
+
+            return runCatching {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+                true
+            }.onFailure { fallback ->
+                Timber.e(fallback, "Unable to start foreground service")
+            }.getOrDefault(false)
         }
+        return runCatching {
+            startForeground(NOTIFICATION_ID, notification)
+            true
+        }.onFailure {
+            Timber.e(it, "Unable to start foreground service")
+        }.getOrDefault(false)
     }
 
     override fun onDestroy() {
@@ -294,7 +330,7 @@ class BlockingForegroundService : Service() {
         fun start(context: Context) {
             runCatching {
                 val intent = Intent(context, BlockingForegroundService::class.java)
-                context.startForegroundService(intent)
+                ContextCompat.startForegroundService(context, intent)
             }.onFailure { Timber.w(it, "Could not start BlockingForegroundService") }
         }
 
@@ -303,7 +339,7 @@ class BlockingForegroundService : Service() {
                 val intent = Intent(context, BlockingForegroundService::class.java).apply {
                     action = ACTION_SYNC_RULES
                 }
-                context.startForegroundService(intent)
+                ContextCompat.startForegroundService(context, intent)
             }.onFailure { Timber.w(it, "Could not sync rules in BlockingForegroundService") }
         }
 
@@ -312,13 +348,15 @@ class BlockingForegroundService : Service() {
                 val intent = Intent(context, BlockingForegroundService::class.java).apply {
                     action = ACTION_VERIFY_LOCATION
                 }
-                context.startForegroundService(intent)
+                ContextCompat.startForegroundService(context, intent)
             }.onFailure { Timber.w(it, "Could not wake BlockingForegroundService for location verification") }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, BlockingForegroundService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
+            runCatching {
+                val intent = Intent(context, BlockingForegroundService::class.java).apply { action = ACTION_STOP }
+                context.startService(intent)
+            }.onFailure { Timber.w(it, "Could not stop BlockingForegroundService") }
         }
     }
 }
