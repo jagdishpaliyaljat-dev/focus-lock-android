@@ -93,6 +93,15 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.FocusLock" />
 
+        <!-- Isolated zero-dependency crash viewer -->
+        <activity
+            android:name=".presentation.ui.CrashReportActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
         <!-- Accessibility Service (App Blocking, Smart Settings Guard, Reels/Shorts Blocker) -->
         <service
             android:name=".service.BlockingAccessibilityService"

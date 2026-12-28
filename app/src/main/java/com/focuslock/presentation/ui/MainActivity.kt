@@ -60,13 +60,21 @@ import dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val skipPrompt = intent?.getBooleanExtra(CrashReportActivity.EXTRA_SKIP_CRASH_PROMPT, false) == true
+        if (!skipPrompt) {
+            val lastCrash = CrashReporter.readLastCrash(this)
+            if (lastCrash != null) {
+                CrashReporter.launchCrashScreen(this, lastCrash)
+                finish()
+                return
+            }
+        }
         enableEdgeToEdge()
         setContent {
             FocusLockTheme {
                 val onboardingViewModel: OnboardingViewModel = hiltViewModel()
                 val onboardingDone by onboardingViewModel.isOnboardingDone.collectAsStateWithLifecycle()
                 var previewLockScreen by remember { mutableStateOf(false) }
-                var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(this@MainActivity)) }
 
                 when {
                     previewLockScreen -> LockScreen(
@@ -87,60 +95,6 @@ class MainActivity : ComponentActivity() {
                             onOpenLockScreenPreview = { previewLockScreen = true }
                         )
                     }
-                }
-
-                pendingCrashReport?.let { report ->
-                    AlertDialog(
-                        onDismissRequest = { pendingCrashReport = null },
-                        containerColor = P.surfaceElevated,
-                        title = {
-                            Text(
-                                text = "Previous crash captured",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = P.ink
-                            )
-                        },
-                        text = {
-                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                                Text(
-                                    text = "Tap Copy report and share it so this bug can be fixed exactly.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = P.muted
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = report.take(2500),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp
-                                    ),
-                                    color = P.inkSoft
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                val copied = CrashReporter.copyToClipboard(this@MainActivity, report)
-                                android.widget.Toast.makeText(
-                                    this@MainActivity,
-                                    if (copied) "Crash report copied" else "Could not copy crash report",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                pendingCrashReport = null
-                            }) {
-                                Text("Copy report", color = P.accent)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = {
-                                CrashReporter.clearLastCrash(this@MainActivity)
-                                pendingCrashReport = null
-                            }) {
-                                Text("Clear", color = P.muted)
-                            }
-                        }
-                    )
                 }
             }
         }

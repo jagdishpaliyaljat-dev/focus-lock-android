@@ -1,10 +1,14 @@
 package com.focuslock.util
 
+import android.app.Activity
+import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import com.focuslock.BuildConfig
+import com.focuslock.presentation.ui.CrashReportActivity
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -15,8 +19,9 @@ import java.util.TimeZone
 
 /**
  * Lightweight local crash logger that persists the latest uncaught exception
- * into app-private storage so users can copy and share exact stack traces
- * from device-specific crashes without needing ADB or a PC.
+ * into app-private storage and opens an isolated plain-Android CrashReportActivity
+ * (:crash process) so users can always copy exact stack traces even if Compose,
+ * Hilt, Room, or DataStore crash immediately on launch.
  */
 object CrashReporter {
 
@@ -26,12 +31,23 @@ object CrashReporter {
     @Volatile
     private var installed = false
 
+    fun isCrashProcess(context: Context): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Application.getProcessName().endsWith(":crash")
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
     fun install(context: Context) {
-        if (installed) return
+        if (installed || isCrashProcess(context)) return
         installed = true
-        val appContext = context.applicationContext
+        val safeContext = context.applicationContext ?: context
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            var savedReport: String? = null
             try {
                 val report = formatReport(
                     threadName = thread.name,
@@ -45,18 +61,39 @@ object CrashReporter {
                     sdkInt = Build.VERSION.SDK_INT,
                     timestampMs = System.currentTimeMillis()
                 )
-                saveReport(crashFile(appContext), report)
+                savedReport = report
+                val target = crashFile(context.applicationContext ?: safeContext)
+                saveReport(target, report)
             } catch (_: Throwable) {
                 // Never mask the original crash.
+            }
+            try {
+                if (savedReport != null) {
+                    launchCrashScreen(context.applicationContext ?: safeContext, savedReport)
+                }
+            } catch (_: Throwable) {
+                // System may block background startActivity; report stays persisted on disk.
             } finally {
                 previous?.uncaughtException(thread, throwable)
             }
         }
     }
 
+    fun launchCrashScreen(context: Context, report: String) {
+        val intent = Intent(context, CrashReportActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(CrashReportActivity.EXTRA_REPORT, report.take(MAX_REPORT_CHARS))
+        }
+        if (context is Activity) {
+            context.startActivity(intent)
+        } else {
+            context.startActivity(intent)
+        }
+    }
+
     fun readLastCrash(context: Context): String? {
         return runCatching {
-            val file = crashFile(context.applicationContext)
+            val file = crashFile(context.applicationContext ?: context)
             if (!file.exists()) return null
             file.readText().takeIf { it.isNotBlank() }
         }.getOrNull()
@@ -64,7 +101,7 @@ object CrashReporter {
 
     fun clearLastCrash(context: Context) {
         runCatching {
-            val file = crashFile(context.applicationContext)
+            val file = crashFile(context.applicationContext ?: context)
             if (file.exists()) file.delete()
         }
     }
