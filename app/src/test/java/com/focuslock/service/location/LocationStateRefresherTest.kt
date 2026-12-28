@@ -195,4 +195,18 @@ class LocationStateRefresherTest {
         val result = LocationStateRefresher.computeWeightedCentroid(listOf(sharp, coarser), nowMs = 10_000L)!!
         assertTrue("Effective accuracy should be weighted (>6m and <18m), was ${result.accuracyMeters}", result.accuracyMeters in 6.5f..10f)
     }
+
+    @Test
+    fun fifteenMeterZoneZoomGeofenceAndAccuracyHelpers() {
+        assertEquals(19.5, recommendedZoomForRadius(15), 0.01)
+        assertEquals(100f, GeofenceManager.outerGeofenceRadiusMeters(15), 0.01f)
+        assertTrue(GeofenceManager.requiresExactGpsVerification(15))
+        assertTrue(LocationStateRefresher.meetsRadiusTarget(12f, 15))
+        assertTrue(LocationStateRefresher.meetsRadiusTarget(15f, 15))
+        assertFalse(LocationStateRefresher.meetsRadiusTarget(16f, 15))
+        assertEquals("±8m · High", LocationStateRefresher.accuracyQualityLabel(8f))
+        assertEquals("±14m · Precise", LocationStateRefresher.accuracyQualityLabel(14f))
+        assertEquals("±20m · Good", LocationStateRefresher.accuracyQualityLabel(20f))
+        assertEquals("±40m · Weak", LocationStateRefresher.accuracyQualityLabel(40f))
+    }
 }

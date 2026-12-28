@@ -226,7 +226,7 @@ fun RuleEditorScreen(
                                     onPickLocation(
                                         state.latitude.toDoubleOrNull() ?: 0.0,
                                         state.longitude.toDoubleOrNull() ?: 0.0,
-                                        state.radiusMeters.toIntOrNull() ?: 10
+                                        state.radiusMeters.toIntOrNull() ?: 15
                                     )
                                 },
                                 icon = Icons.Rounded.Map,
@@ -258,7 +258,7 @@ fun RuleEditorScreen(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                            listOf(10, 15, 25, 50, 100, 200, 500).forEach { option ->
                                 FocusChip(
                                     text = "${option}m",
                                     selected = state.radiusMeters == option.toString(),
@@ -268,7 +268,7 @@ fun RuleEditorScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Small zones (10–25m) use a 100m wake-up geofence plus high-accuracy GPS verification. Add Wi-Fi below for instant indoor backup.",
+                            text = "Small zones (10–25m, incl. 15m) use a 100m wake-up geofence plus high-accuracy GPS verification. Add Wi-Fi below for instant indoor backup.",
                             style = MaterialTheme.typography.bodySmall,
                             color = P.muted
                         )

@@ -525,6 +525,7 @@ class LocationStateRefresher @Inject constructor(
         private const val CURRENT_LOC_TIMEOUT_MS = 10_000L
         private const val ULTRA_CRISP_FIX_METERS = 6f
         private const val CRISP_FIX_METERS = 10f
+        private const val PRECISE_15M_FIX_METERS = 15f
         private const val GOOD_FIX_METERS = 20f
         private const val USABLE_BURST_MAX_ACCURACY_METERS = 50f
 
@@ -602,6 +603,7 @@ class LocationStateRefresher @Inject constructor(
             context: Context,
             maxSamples: Int = 6,
             timeoutMs: Long = 12_000L,
+            targetAccuracyMeters: Float? = null,
             onProgress: ((GeoSample) -> Unit)? = null
         ): GeoSample? {
             if (!PermissionUtils.hasFineLocation(context) && !PermissionUtils.hasCoarseLocation(context)) {
@@ -613,6 +615,7 @@ class LocationStateRefresher @Inject constructor(
                 fusedClient = client,
                 maxSamples = maxSamples,
                 timeoutMs = timeoutMs,
+                targetAccuracyMeters = targetAccuracyMeters,
                 onProgress = onProgress
             ) ?: singleCurrentLocation(
                 fusedClient = client,
@@ -627,6 +630,7 @@ class LocationStateRefresher @Inject constructor(
             fusedClient: FusedLocationProviderClient,
             maxSamples: Int,
             timeoutMs: Long,
+            targetAccuracyMeters: Float? = null,
             onProgress: ((GeoSample) -> Unit)? = null
         ): GeoSample? {
             val usableSamples = mutableListOf<GeoSample>()
@@ -675,17 +679,24 @@ class LocationStateRefresher @Inject constructor(
                                 nowMs = nowWall,
                                 nowElapsedMs = nowElapsed
                             )
-                            if (currentBest != null && currentBest.accuracyMeters < lastReportedAcc - 0.5f) {
+                            val improvementStep = if (targetAccuracyMeters != null) 0.25f else 0.5f
+                            if (currentBest != null && currentBest.accuracyMeters < lastReportedAcc - improvementStep) {
                                 lastReportedAcc = currentBest.accuracyMeters
                                 progressUpdate = currentBest
                             }
                             val ultraCrispCount = usableSamples.count { it.accuracyMeters <= ULTRA_CRISP_FIX_METERS }
                             val crispCount = usableSamples.count { it.accuracyMeters <= CRISP_FIX_METERS }
+                            val precise15Count = usableSamples.count { it.accuracyMeters <= PRECISE_15M_FIX_METERS }
                             val goodCount = usableSamples.count { it.accuracyMeters <= GOOD_FIX_METERS }
+                            val meetsTarget = targetAccuracyMeters == null ||
+                                (currentBest != null && currentBest.accuracyMeters <= targetAccuracyMeters)
                             val completedFix = when {
-                                ultraCrispCount >= 2 -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
-                                crispCount >= 3 -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
-                                goodCount >= maxSamples -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
+                                ultraCrispCount >= 2 && meetsTarget -> currentBest
+                                crispCount >= 3 && meetsTarget -> currentBest
+                                targetAccuracyMeters != null && targetAccuracyMeters <= PRECISE_15M_FIX_METERS &&
+                                    precise15Count >= 4 && meetsTarget -> currentBest
+                                goodCount >= maxSamples && meetsTarget -> currentBest
+                                usableSamples.size >= maxSamples + 2 -> currentBest
                                 else -> null
                             }
                             if (completedFix != null) finished = true
@@ -942,8 +953,12 @@ class LocationStateRefresher @Inject constructor(
                 accuracyMeters > 0.1f &&
                 (distanceMeters - accuracyMeters) > (radiusMeters + 15f)
 
+        internal fun meetsRadiusTarget(accuracyMeters: Float, radiusMeters: Int): Boolean =
+            accuracyMeters > 0f && accuracyMeters <= radiusMeters.coerceAtLeast(15).toFloat()
+
         internal fun accuracyQualityLabel(accuracyMeters: Float): String = when {
             accuracyMeters <= 10f -> "±${accuracyMeters.toInt()}m · High"
+            accuracyMeters <= 15f -> "±${accuracyMeters.toInt()}m · Precise"
             accuracyMeters <= 25f -> "±${accuracyMeters.toInt()}m · Good"
             else -> "±${accuracyMeters.toInt()}m · Weak"
         }

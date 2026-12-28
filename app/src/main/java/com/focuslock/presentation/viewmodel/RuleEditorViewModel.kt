@@ -27,7 +27,7 @@ data class RuleEditorUiState(
     val ruleMode: RuleMode = RuleMode.BLOCKLIST,
     val latitude: String = "0.0",
     val longitude: String = "0.0",
-    val radiusMeters: String = "10",
+    val radiusMeters: String = "15",
     val wifiSsid: String = "",
     val blockedApps: List<String> = emptyList(),
     val blockedDomains: List<String> = emptyList(),

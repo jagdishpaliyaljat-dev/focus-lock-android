@@ -108,6 +108,9 @@ fun MapPickerScreen(
 
     val controller = remember {
         OsmMapController(context, lat, lng, radius, hasInitialCoords) { newLat, newLng ->
+            // Manual tap overrides ongoing GPS refinement so the pin never jumps back.
+            locateJob?.cancel()
+            locating = false
             lat = newLat
             lng = newLng
             fixAccuracy = null
@@ -123,27 +126,35 @@ fun MapPickerScreen(
         locating = true
         gpsStatusHint = null
         locateJob?.cancel()
+        val targetAcc = radius.toFloat().coerceAtLeast(15f)
+        var zoomedOnce = false
         locateJob = scope.launch {
             val sample = LocationStateRefresher.fetchAccurateFix(
                 context = context,
-                maxSamples = 6,
-                timeoutMs = 12_000L,
+                maxSamples = 10,
+                timeoutMs = 18_000L,
+                targetAccuracyMeters = targetAcc,
                 onProgress = { progress ->
                     lat = progress.latitude
                     lng = progress.longitude
-                    fixAccuracy = progress.accuracyMeters.takeIf { it > 0f }
-                    controller.moveTo(progress.latitude, progress.longitude, recommendedZoomForRadius(radius))
-                    controller.update(progress.latitude, progress.longitude, radius, fixAccuracy)
+                    val acc = progress.accuracyMeters.takeIf { it > 0f }
+                    fixAccuracy = acc
+                    if (!zoomedOnce || (acc != null && acc <= targetAcc)) {
+                        controller.moveTo(progress.latitude, progress.longitude, recommendedZoomForRadius(radius))
+                        zoomedOnce = true
+                    }
+                    controller.update(progress.latitude, progress.longitude, radius, acc)
                 }
             )
             locating = false
             if (sample != null) {
                 lat = sample.latitude
                 lng = sample.longitude
-                fixAccuracy = sample.accuracyMeters.takeIf { it > 0f }
+                val acc = sample.accuracyMeters.takeIf { it > 0f }
+                fixAccuracy = acc
                 val targetZoom = recommendedZoomForRadius(radius)
                 controller.moveTo(sample.latitude, sample.longitude, targetZoom)
-                controller.update(sample.latitude, sample.longitude, radius, fixAccuracy)
+                controller.update(sample.latitude, sample.longitude, radius, acc)
                 gpsStatusHint = when {
                     PermissionUtils.hasOnlyCoarseLocation(context) ->
                         "Approximate location only — enable Precise location for ${radius}m accuracy."
@@ -270,9 +281,18 @@ fun MapPickerScreen(
                         color = P.hero.copy(alpha = 0.9f),
                         border = BorderStroke(1.dp, P.heroLine)
                     ) {
+                        val targetMeters = radius.coerceAtLeast(15)
+                        val liveAcc = fixAccuracy
+                        val pillText = when {
+                            locating && liveAcc != null -> "Refining GPS… ±${liveAcc.toInt()}m (target ≤${targetMeters}m)"
+                            locating -> "Refining GPS for ≤${targetMeters}m accuracy…"
+                            liveAcc != null && liveAcc <= radius.toFloat() -> "Accuracy ±${liveAcc.toInt()}m · Inside ${radius}m zone"
+                            liveAcc != null -> "Accuracy ±${liveAcc.toInt()}m · Tap map to fine-tune"
+                            else -> "Tap the map to move the pin"
+                        }
                         Text(
-                            text = if (locating) "Averaging GPS fixes for best accuracy…" else "Tap the map to move the pin",
-                            color = P.onHero,
+                            text = pillText,
+                            color = if (liveAcc != null && liveAcc <= radius.toFloat()) P.heroAccent else P.onHero,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
@@ -294,8 +314,8 @@ fun MapPickerScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
-                    if (gpsStatusHint != null) {
-                        Notice(text = gpsStatusHint!!, tone = NoticeTone.Warm)
+                    gpsStatusHint?.let { hint ->
+                        Notice(text = hint, tone = NoticeTone.Warm)
                         Spacer(Modifier.height(10.dp))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,15 +325,16 @@ fun MapPickerScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = P.ink
                             )
+                            val accNow = fixAccuracy
                             Text(
                                 text = buildString {
                                     append("${"%.5f".format(lat)}, ${"%.5f".format(lng)}")
-                                    fixAccuracy?.let { acc ->
+                                    accNow?.let { acc ->
                                         append(" · ")
                                         append(LocationStateRefresher.accuracyQualityLabel(acc))
                                     }
                                 },
-                                color = if (fixAccuracy != null && fixAccuracy!! <= radius.coerceAtLeast(15).toFloat()) P.accentDeep else P.muted,
+                                color = if (accNow != null && LocationStateRefresher.meetsRadiusTarget(accNow, radius)) P.accentDeep else P.muted,
                                 style = MaterialTheme.typography.bodySmall.tabular()
                             )
                         }
@@ -329,7 +350,7 @@ fun MapPickerScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(10, 25, 50, 100, 200, 500).forEach { option ->
+                        listOf(10, 15, 25, 50, 100, 200, 500).forEach { option ->
                             FocusChip(
                                 text = "${option}m",
                                 selected = radius == option,
@@ -449,6 +470,9 @@ private class OsmMapController(
         radiusPolygon.setPoints(circlePoints(center, radiusMeters))
         if (accuracyMeters != null && accuracyMeters > 0f) {
             accuracyPolygon.isEnabled = true
+            val withinTarget = LocationStateRefresher.meetsRadiusTarget(accuracyMeters, radius)
+            accuracyPolygon.fillPaint.color = if (withinTarget) 0x1A0E5A46 else 0x1AB45309
+            accuracyPolygon.outlinePaint.color = if (withinTarget) 0x800E5A46.toInt() else 0x99B45309.toInt()
             accuracyPolygon.setPoints(circlePoints(center, accuracyMeters.toDouble()))
         } else {
             accuracyPolygon.isEnabled = false
