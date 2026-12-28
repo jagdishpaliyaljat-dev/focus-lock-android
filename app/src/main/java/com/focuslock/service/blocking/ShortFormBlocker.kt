@@ -114,7 +114,7 @@ object ShortFormBlocker {
         return when {
             matchedYoutubeStudyExtra -> "YouTube Feed/Comments (Study-Only)"
             packageName == "com.google.android.youtube" -> "YouTube Shorts"
-            packageName == "com.instagram.android" -> "Instagram Reels/Explore"
+            packageName == "com.instagram.android" -> "Instagram Reels / Explore"
             packageName == "com.facebook.katana" || packageName == "com.facebook.lite" -> "Facebook Reels"
             packageName == "com.snapchat.android" -> "Snapchat Spotlight"
             packageName == "org.telegram.messenger" -> "Telegram Stories"

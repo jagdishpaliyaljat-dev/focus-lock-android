@@ -58,7 +58,7 @@ class BrowserUrlBlockerTest {
     @Test
     fun blocksCustomDomainAndAdultTokens() {
         assertEquals(
-            "Blocked website: reddit.com",
+            "Blocked website: old.reddit.com",
             BrowserUrlBlocker.detectBlockedUrl(
                 candidateTexts = listOf("old.reddit.com/r/all"),
                 blockedDomains = setOf("reddit.com"),

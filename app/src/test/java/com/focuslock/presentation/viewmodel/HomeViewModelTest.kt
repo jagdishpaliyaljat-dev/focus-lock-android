@@ -63,6 +63,7 @@ class HomeViewModelTest {
         every { blockingStateStore.locationActiveRuleIdsFlow } returns MutableStateFlow(setOf("rule-1"))
         every { blockingStateStore.quickFocusRemainingMin } returns MutableStateFlow(0)
         every { blockingStateStore.focusModePrefs } returns FocusModePrefs(quickFocusMinutes = 25)
+        every { securityStateStore.focusModePrefsFlow } returns flowOf(FocusModePrefs(quickFocusMinutes = 25))
 
         val vm = HomeViewModel(
             ruleRepository = ruleRepository,
