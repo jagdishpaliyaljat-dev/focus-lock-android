@@ -41,23 +41,21 @@ class HomeViewModel @Inject constructor(
     private val securityStateStore: SecurityStateStore
 ) : ViewModel() {
 
+    private val liveStatusFlow = combine(
+        blockingStateStore.activeRuleCount,
+        blockingStateStore.locationActiveRuleIdsFlow,
+        blockingStateStore.quickFocusRemainingMin
+    ) { activeCount, locationIds, quickRemaining ->
+        Triple(activeCount, locationIds, quickRemaining)
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         ruleRepository.getEnabledRules(),
         settingsRepository.getSettings(),
         blockLogRepository.getDailyCounts(30),
-        blockingStateStore.activeRuleCount,
-        blockingStateStore.locationActiveRuleIdsFlow,
-        blockingStateStore.quickFocusRemainingMin
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val rules = values[0] as List<Rule>
-        val settings = values[1] as Settings
-        @Suppress("UNCHECKED_CAST")
-        val dailyCounts = values[2] as List<com.focuslock.data.local.dao.BlockLogDao.DailyCount>
-        val liveActiveCount = values[3] as Int
-        @Suppress("UNCHECKED_CAST")
-        val locationActiveIds = values[4] as Set<String>
-        val quickRemaining = values[5] as Int
+        liveStatusFlow
+    ) { rules, settings, dailyCounts, liveStatus ->
+        val (liveActiveCount, locationActiveIds, quickRemaining) = liveStatus
         val streak = computeStreak(dailyCounts.map { it.day })
         HomeUiState(
             isLoading = false,
