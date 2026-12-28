@@ -48,7 +48,7 @@ class BootReceiver : BroadcastReceiver() {
                 } catch (t: Throwable) {
                     Timber.e(t, "Failed to restore rules on boot")
                 } finally {
-                    pendingResult.finish()
+                    runCatching { pendingResult.finish() }
                 }
             }
         }

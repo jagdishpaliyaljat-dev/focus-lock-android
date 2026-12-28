@@ -106,19 +106,20 @@ fun RulesScreen(
     }
 
     val hasLocationRules = state.rules.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+    val gpsAcc = state.lastFixAccuracyMeters
     val gpsStatusText = when {
         !state.gpsEnabled -> "Device Location (GPS) is OFF"
-        state.isRefreshingLocation && state.lastFixAccuracyMeters != null ->
-            "Refining GPS… ±${state.lastFixAccuracyMeters!!.toInt()}m"
+        state.isRefreshingLocation && gpsAcc != null ->
+            "Refining GPS… ±${gpsAcc.toInt()}m"
         state.isRefreshingLocation -> "Refining live GPS fix…"
-        state.lastFixAccuracyMeters != null && state.lastFixUpdatedWallMs > 0L -> {
+        gpsAcc != null && state.lastFixUpdatedWallMs > 0L -> {
             val ageSec = ((nowMs - state.lastFixUpdatedWallMs).coerceAtLeast(0L) / 1000L)
             val ageLabel = when {
                 ageSec < 5L -> "just now"
                 ageSec < 60L -> "${ageSec}s ago"
                 else -> "${ageSec / 60L}m ago"
             }
-            "GPS ±${state.lastFixAccuracyMeters!!.toInt()}m · $ageLabel"
+            "GPS ±${gpsAcc.toInt()}m · $ageLabel"
         }
         else -> "Waiting for GPS fix"
     }
@@ -178,14 +179,14 @@ fun RulesScreen(
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = when {
                             !state.gpsEnabled -> P.danger
-                            state.lastFixAccuracyMeters != null && state.lastFixAccuracyMeters!! <= 10f -> P.accentDeep
+                            gpsAcc != null && gpsAcc <= 10f -> P.accentDeep
                             else -> P.muted
                         }
                     )
                 }
-                if (message != null) {
+                message?.let { msg ->
                     Spacer(Modifier.height(12.dp))
-                    Notice(text = message!!, tone = NoticeTone.Warm)
+                    Notice(text = msg, tone = NoticeTone.Warm)
                 }
                 if (state.rules.isNotEmpty()) {
                     Spacer(Modifier.height(14.dp))

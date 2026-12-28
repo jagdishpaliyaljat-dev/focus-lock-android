@@ -194,7 +194,7 @@ class BlockingForegroundService : Service() {
             }.getOrDefault(false)
             if (primaryOk) return true
 
-            return runCatching {
+            val dataSyncOk = runCatching {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
@@ -202,8 +202,9 @@ class BlockingForegroundService : Service() {
                 )
                 true
             }.onFailure { fallback ->
-                Timber.e(fallback, "Unable to start foreground service")
+                Timber.w(fallback, "dataSync FGS type unavailable; trying default")
             }.getOrDefault(false)
+            if (dataSyncOk) return true
         }
         return runCatching {
             startForeground(NOTIFICATION_ID, notification)
@@ -215,7 +216,7 @@ class BlockingForegroundService : Service() {
 
     override fun onDestroy() {
         locationStateRefresher.stopPrecisionTracking()
-        scope.cancel()
+        runCatching { scope.cancel() }
         Timber.d("BlockingForegroundService destroyed")
         super.onDestroy()
     }
@@ -236,7 +237,7 @@ class BlockingForegroundService : Service() {
         ).apply {
             description = "Warns when blocking permissions are disabled"
         }
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         manager.createNotificationChannel(channel)
         manager.createNotificationChannel(alerts)
     }
@@ -251,8 +252,8 @@ class BlockingForegroundService : Service() {
         val gpsEnabled = !needsLocation || PermissionUtils.isLocationServicesEnabled(this)
         if (accessibilityOk && hasBackgroundLocation && gpsEnabled) {
             runCatching {
-                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                manager.cancel(ALERT_NOTIFICATION_ID)
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                manager?.cancel(ALERT_NOTIFICATION_ID)
             }
             return
         }
@@ -297,7 +298,7 @@ class BlockingForegroundService : Service() {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         runCatching { manager.notify(ALERT_NOTIFICATION_ID, notification) }
     }
 

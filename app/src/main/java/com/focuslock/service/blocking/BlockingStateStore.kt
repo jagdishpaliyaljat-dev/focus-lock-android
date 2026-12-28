@@ -7,6 +7,7 @@ import com.focuslock.domain.model.RuleMode
 import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.SecurityStateStore
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -32,7 +34,10 @@ class BlockingStateStore @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val securityStateStore: SecurityStateStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Uncaught coroutine error in BlockingStateStore")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
 
     @Volatile private var blockedPackages: Set<String> = emptySet()
     @Volatile private var activeRuleNames: Map<String, String> = emptyMap()

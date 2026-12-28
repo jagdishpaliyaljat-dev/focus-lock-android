@@ -172,20 +172,24 @@ class FilteringVpnService : VpnService() {
 
         // Cache emergency bypass timestamp so DNS packets never block on disk I/O.
         scope.launch {
-            securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
-                emergencyUnlockUntilElapsed = until
-            }
+            runCatching {
+                securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
+                    emergencyUnlockUntilElapsed = until
+                }
+            }.onFailure { Timber.w(it, "Emergency bypass flow stopped") }
         }
 
         // Load baseline adult list and reactively keep rule domains + keywords in sync.
         scope.launch {
             runCatching { blocklistManager.loadAdultBlocklist() }
-            ruleRepository.getEnabledRules().collectLatest { rules ->
-                val domains = rules.flatMap { it.blockedDomains }
-                val keywords = rules.flatMap { it.blockedKeywords }
-                blocklistManager.updateCustomRules(domains, keywords)
-                dnsCache.clear()
-            }
+            runCatching {
+                ruleRepository.getEnabledRules().collectLatest { rules ->
+                    val domains = rules.flatMap { it.blockedDomains }
+                    val keywords = rules.flatMap { it.blockedKeywords }
+                    blocklistManager.updateCustomRules(domains, keywords)
+                    dnsCache.clear()
+                }
+            }.onFailure { Timber.w(it, "VPN rules collector failed") }
         }
 
         val startedLoop = runCatching {
@@ -408,7 +412,7 @@ class FilteringVpnService : VpnService() {
             description = "Blocks adult and distracting websites across browsers"
             setShowBadge(false)
         }
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         manager.createNotificationChannel(channel)
     }
 

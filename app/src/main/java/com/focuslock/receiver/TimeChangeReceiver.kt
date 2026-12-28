@@ -40,7 +40,7 @@ class TimeChangeReceiver : BroadcastReceiver() {
                 } catch (t: Throwable) {
                     Timber.e(t, "Failed handling time change")
                 } finally {
-                    pending.finish()
+                    runCatching { pending.finish() }
                 }
             }
         }

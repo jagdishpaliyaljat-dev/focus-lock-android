@@ -57,7 +57,9 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val isEntry = transition == Geofence.GEOFENCE_TRANSITION_ENTER ||
             transition == Geofence.GEOFENCE_TRANSITION_DWELL
         if (isEntry || transition == Geofence.GEOFENCE_TRANSITION_EXIT) {
-            BlockingForegroundService.verifyLocation(context)
+            if (com.focuslock.util.PermissionUtils.hasBackgroundLocation(context)) {
+                BlockingForegroundService.verifyLocation(context)
+            }
         }
 
         val pendingResult = goAsync()
@@ -92,7 +94,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             } catch (t: Throwable) {
                 Timber.e(t, "Failed processing geofence broadcast")
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

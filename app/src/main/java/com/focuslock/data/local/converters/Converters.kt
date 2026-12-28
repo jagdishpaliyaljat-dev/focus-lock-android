@@ -13,7 +13,9 @@ class Converters {
 
     @TypeConverter
     fun fromStringList(value: String?): List<String> {
-        return value?.let { json.decodeFromString<List<String>>(it) } ?: emptyList()
+        return value?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList())
+        } ?: emptyList()
     }
 
     @TypeConverter
@@ -23,7 +25,9 @@ class Converters {
 
     @TypeConverter
     fun fromWeekDayList(value: String?): List<WeekDay> {
-        return value?.let { json.decodeFromString<List<WeekDay>>(it) } ?: emptyList()
+        return value?.let {
+            runCatching { json.decodeFromString<List<WeekDay>>(it) }.getOrDefault(emptyList())
+        } ?: emptyList()
     }
 
     @TypeConverter
@@ -33,8 +37,10 @@ class Converters {
 
     @TypeConverter
     fun fromRuleSchedule(value: String?): RuleSchedule {
-        return value?.let { json.decodeFromString<RuleSchedule>(it) }
-            ?: RuleSchedule(enabled = false, startMinuteOfDay = 0, endMinuteOfDay = 1439, days = WeekDay.entries)
+        val fallback = RuleSchedule(enabled = false, startMinuteOfDay = 0, endMinuteOfDay = 1439, days = WeekDay.entries)
+        return value?.let {
+            runCatching { json.decodeFromString<RuleSchedule>(it) }.getOrDefault(fallback)
+        } ?: fallback
     }
 
     @TypeConverter

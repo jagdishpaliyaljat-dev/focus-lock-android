@@ -12,6 +12,7 @@ import com.focuslock.data.repository.RuleRepository
 import com.focuslock.domain.model.RuleTriggerType
 import com.focuslock.service.blocking.BlockingStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,12 +27,19 @@ class WifiTriggerMonitor @Inject constructor(
     private val ruleRepository: RuleRepository,
     private val blockingStateStore: BlockingStateStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Uncaught coroutine error in WifiTriggerMonitor")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var registered = false
 
     fun start() {
         if (registered) return
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            Timber.w("ConnectivityManager unavailable; skipping WifiTriggerMonitor registration")
+            return
+        }
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
@@ -109,12 +117,13 @@ class WifiTriggerMonitor @Inject constructor(
     private fun getCurrentSsid(): String? {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
                 val modern = extractCleanSsid(caps?.transportInfo as? WifiInfo)
                 if (modern != null) return modern
             }
-            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return null
             extractCleanSsid(wifiManager.connectionInfo)
         } catch (t: Throwable) {
             Timber.w(t, "Failed to read SSID")

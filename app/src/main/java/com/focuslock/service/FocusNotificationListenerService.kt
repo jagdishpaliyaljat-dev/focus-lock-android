@@ -8,6 +8,7 @@ import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
 import com.focuslock.service.blocking.BlockingStateStore
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,28 +28,31 @@ class FocusNotificationListenerService : NotificationListenerService() {
     @Inject lateinit var blockingStateStore: BlockingStateStore
     @Inject lateinit var blockLogRepository: BlockLogRepository
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Timber.e(throwable, "Uncaught coroutine error in FocusNotificationListenerService")
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        val notification = sbn ?: return
-        val pkg = notification.packageName ?: return
-        if (pkg == packageName) return
-
-        val prefs = blockingStateStore.focusModePrefs
-        if (!prefs.notificationShieldEnabled) return
-
-        // Preserve calls, alarms, and ongoing/foreground service notifications.
-        if (notification.isOngoing) return
-        val category = notification.notification?.category
-        if (category == Notification.CATEGORY_CALL ||
-            category == Notification.CATEGORY_ALARM ||
-            category == Notification.CATEGORY_REMINDER ||
-            category == Notification.CATEGORY_NAVIGATION
-        ) return
-
-        if (!blockingStateStore.isBlocked(pkg)) return
-
         runCatching {
+            val notification = sbn ?: return
+            val pkg = notification.packageName ?: return
+            if (pkg == packageName) return
+
+            val prefs = blockingStateStore.focusModePrefs
+            if (!prefs.notificationShieldEnabled) return
+
+            // Preserve calls, alarms, and ongoing/foreground service notifications.
+            if (notification.isOngoing) return
+            val category = notification.notification?.category
+            if (category == Notification.CATEGORY_CALL ||
+                category == Notification.CATEGORY_ALARM ||
+                category == Notification.CATEGORY_REMINDER ||
+                category == Notification.CATEGORY_NAVIGATION
+            ) return
+
+            if (!blockingStateStore.isBlocked(pkg)) return
+
             cancelNotification(notification.key)
             Timber.i("Notification muted during focus: $pkg")
             scope.launch {
@@ -63,11 +67,11 @@ class FocusNotificationListenerService : NotificationListenerService() {
                     )
                 }
             }
-        }.onFailure { Timber.w(it, "Failed to cancel notification for $pkg") }
+        }.onFailure { Timber.w(it, "Failed handling posted notification") }
     }
 
     override fun onDestroy() {
-        scope.cancel()
+        runCatching { scope.cancel() }
         super.onDestroy()
     }
 }

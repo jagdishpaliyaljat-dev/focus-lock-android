@@ -123,12 +123,12 @@ fun SettingsScreen(
                 }
             }
 
-            if (message != null) {
-                Notice(text = message!!, tone = NoticeTone.Warm)
+            message?.let { msg ->
+                Notice(text = msg, tone = NoticeTone.Warm)
             }
 
-            if (vpnError != null) {
-                Notice(text = vpnError!!, tone = NoticeTone.Danger)
+            vpnError?.let { err ->
+                Notice(text = err, tone = NoticeTone.Danger)
             }
 
             // 1. System Health (auto-collapses when all ready)
@@ -349,9 +349,9 @@ fun SettingsScreen(
                             onClick = { viewModel.updateUnlockWindow(21 * 60, 21 * 60 + 30) }
                         )
                     }
-                    if (unlockWindowMessage != null) {
+                    unlockWindowMessage?.let { uwMsg ->
                         Spacer(Modifier.height(10.dp))
-                        Notice(text = unlockWindowMessage!!, tone = if (unlockWindowMessage!!.startsWith("Unlock window updated")) NoticeTone.Neutral else NoticeTone.Warm)
+                        Notice(text = uwMsg, tone = if (uwMsg.startsWith("Unlock window updated")) NoticeTone.Neutral else NoticeTone.Warm)
                     }
                 }
 
@@ -460,6 +460,11 @@ fun SettingsScreen(
             }
 
             // 5. Previews & About
+            var savedCrashReport by remember {
+                mutableStateOf(com.focuslock.util.CrashReporter.readLastCrash(context))
+            }
+            var showCrashDialog by remember { mutableStateOf(false) }
+
             GroupedSection(title = "Tools & About") {
                 MinimalRow(
                     title = "Preview lock screen",
@@ -468,6 +473,18 @@ fun SettingsScreen(
                     showChevron = true,
                     onClick = onOpenLockScreenPreview
                 )
+                if (savedCrashReport != null) {
+                    Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                    MinimalRow(
+                        title = "Last crash report",
+                        subtitle = "Tap to view or copy error details",
+                        icon = Icons.Rounded.WarningAmber,
+                        iconTint = P.danger,
+                        iconBg = P.dangerSoft,
+                        showChevron = true,
+                        onClick = { showCrashDialog = true }
+                    )
+                }
                 Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
                 MinimalRow(
                     title = "Version",
@@ -480,6 +497,51 @@ fun SettingsScreen(
                         )
                     }
                 )
+            }
+
+            if (showCrashDialog) {
+                savedCrashReport?.let { report ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showCrashDialog = false },
+                        containerColor = P.surfaceElevated,
+                        title = {
+                            Text(
+                                text = "Last crash report",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = P.ink
+                            )
+                        },
+                        text = {
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                Text(
+                                    text = report.take(2500),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                    ),
+                                    color = P.inkSoft
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                val copied = com.focuslock.util.CrashReporter.copyToClipboard(context, report)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (copied) "Crash report copied" else "Could not copy crash report",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                showCrashDialog = false
+                            }) { Text("Copy report", color = P.accent) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                com.focuslock.util.CrashReporter.clearLastCrash(context)
+                                savedCrashReport = null
+                                showCrashDialog = false
+                            }) { Text("Clear", color = P.muted) }
+                        }
+                    )
+                }
             }
         }
     }

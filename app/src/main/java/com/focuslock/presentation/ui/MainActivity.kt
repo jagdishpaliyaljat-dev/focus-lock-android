@@ -19,9 +19,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +53,7 @@ import com.focuslock.presentation.ui.theme.FocusLockTheme
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.viewmodel.OnboardingViewModel
 import com.focuslock.service.BlockingForegroundService
+import com.focuslock.util.CrashReporter
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -60,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 val onboardingViewModel: OnboardingViewModel = hiltViewModel()
                 val onboardingDone by onboardingViewModel.isOnboardingDone.collectAsStateWithLifecycle()
                 var previewLockScreen by remember { mutableStateOf(false) }
+                var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(this@MainActivity)) }
 
                 when {
                     previewLockScreen -> LockScreen(
@@ -80,6 +87,60 @@ class MainActivity : ComponentActivity() {
                             onOpenLockScreenPreview = { previewLockScreen = true }
                         )
                     }
+                }
+
+                pendingCrashReport?.let { report ->
+                    AlertDialog(
+                        onDismissRequest = { pendingCrashReport = null },
+                        containerColor = P.surfaceElevated,
+                        title = {
+                            Text(
+                                text = "Previous crash captured",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = P.ink
+                            )
+                        },
+                        text = {
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                Text(
+                                    text = "Tap Copy report and share it so this bug can be fixed exactly.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = P.muted
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = report.take(2500),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp
+                                    ),
+                                    color = P.inkSoft
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val copied = CrashReporter.copyToClipboard(this@MainActivity, report)
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    if (copied) "Crash report copied" else "Could not copy crash report",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                pendingCrashReport = null
+                            }) {
+                                Text("Copy report", color = P.accent)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                CrashReporter.clearLastCrash(this@MainActivity)
+                                pendingCrashReport = null
+                            }) {
+                                Text("Clear", color = P.muted)
+                            }
+                        }
+                    )
                 }
             }
         }
