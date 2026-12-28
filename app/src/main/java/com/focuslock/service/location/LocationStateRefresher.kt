@@ -2,9 +2,11 @@ package com.focuslock.service.location
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.focuslock.data.repository.RuleRepository
@@ -55,7 +57,9 @@ data class GeoSample(
     val timestampMs: Long,
     /** Monotonic elapsedRealtime timestamp (ms) when available; avoids wall-clock skew. */
     val elapsedRealtimeMs: Long? = null,
-    val speedMps: Float? = null
+    val speedMps: Float? = null,
+    /** Android location provider (e.g. "gps", "network", "fused") for confidence weighting. */
+    val provider: String? = null
 )
 
 /** Live diagnostic state for rules UI and troubleshooting. */
@@ -101,6 +105,7 @@ class LocationStateRefresher @Inject constructor(
 
     private val trackingLock = Any()
     @Volatile private var precisionCallback: LocationCallback? = null
+    @Volatile private var rawPrecisionListener: android.location.LocationListener? = null
     @Volatile private var precisionKeepAliveUntilElapsedMs: Long = 0L
     @Volatile private var lastRefreshCompletedElapsedMs: Long = 0L
 
@@ -276,6 +281,53 @@ class LocationStateRefresher @Inject constructor(
         }
     }
 
+    private fun processPrecisionLocations(locations: List<Location>) {
+        val nowMs = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val validNew = locations
+            .filterNot { isMock(it) }
+            .filter { it.accuracy > 0f }
+            .map(::toGeoSample)
+            .filter { computeAgeMs(it, nowMs, nowElapsed) <= MAX_PRECISION_FIX_AGE_MS }
+        if (validNew.isEmpty()) return
+
+        val smoothed = synchronized(rollingLock) {
+            rollingSamples.removeAll { computeAgeMs(it, nowMs, nowElapsed) > ROLLING_WINDOW_MS }
+            for (sample in validNew) {
+                val prev = rollingSamples.lastOrNull()
+                if (prev != null && isImplausibleJump(prev, sample, nowMs, nowElapsed)) {
+                    Timber.d("Rejected implausible GPS jump (acc=%.1fm, provider=%s)", sample.accuracyMeters, sample.provider)
+                    continue
+                }
+                // Clear old rolling fixes if user is genuinely moving so distance never lags.
+                if (prev != null && shouldResetRollingWindow(prev, sample)) {
+                    rollingSamples.clear()
+                }
+                rollingSamples.add(sample)
+            }
+            while (rollingSamples.size > MAX_ROLLING_SAMPLES) {
+                rollingSamples.removeAt(0)
+            }
+            computeWeightedCentroid(rollingSamples.toList(), nowMs = nowMs, nowElapsedMs = nowElapsed)
+        } ?: return
+
+        scope.launch {
+            mutex.withLock {
+                val rules = eligibleLocationRules()
+                if (rules.isEmpty()) {
+                    stopPrecisionTracking()
+                    return@withLock
+                }
+                pruneRuleStates(rules.mapTo(mutableSetOf()) { it.id })
+                val ageMs = computeAgeMs(smoothed, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+                val gpsEnabled = PermissionUtils.isLocationServicesEnabled(context)
+                evaluateSampleInternal(smoothed, rules, ageMs, gpsEnabled)
+                lastRefreshCompletedElapsedMs = SystemClock.elapsedRealtime()
+                updateAdaptiveTracking(smoothed, rules, ageMs)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startPrecisionTracking() {
         if (!PermissionUtils.hasFineLocation(context)) return
@@ -291,60 +343,50 @@ class LocationStateRefresher @Inject constructor(
 
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
-                    val nowMs = System.currentTimeMillis()
-                    val nowElapsed = SystemClock.elapsedRealtime()
-                    val validNew = result.locations
-                        .filterNot { isMock(it) }
-                        .filter { it.accuracy > 0f }
-                        .map(::toGeoSample)
-                        .filter { computeAgeMs(it, nowMs, nowElapsed) <= MAX_PRECISION_FIX_AGE_MS }
-                    if (validNew.isEmpty()) return
-
-                    val smoothed = synchronized(rollingLock) {
-                        rollingSamples.removeAll { computeAgeMs(it, nowMs, nowElapsed) > ROLLING_WINDOW_MS }
-                        for (sample in validNew) {
-                            // Clear old rolling fixes if user is actually moving so distance never lags.
-                            val prev = rollingSamples.lastOrNull()
-                            if (prev != null && shouldResetRollingWindow(prev, sample)) {
-                                rollingSamples.clear()
-                            }
-                            rollingSamples.add(sample)
-                        }
-                        while (rollingSamples.size > MAX_ROLLING_SAMPLES) {
-                            rollingSamples.removeAt(0)
-                        }
-                        computeWeightedCentroid(rollingSamples.toList(), nowMs = nowMs, nowElapsedMs = nowElapsed)
-                    } ?: return
-
-                    scope.launch {
-                        mutex.withLock {
-                            val rules = eligibleLocationRules()
-                            if (rules.isEmpty()) {
-                                stopPrecisionTracking()
-                                return@withLock
-                            }
-                            pruneRuleStates(rules.mapTo(mutableSetOf()) { it.id })
-                            val ageMs = computeAgeMs(smoothed, System.currentTimeMillis(), SystemClock.elapsedRealtime())
-                            val gpsEnabled = PermissionUtils.isLocationServicesEnabled(context)
-                            evaluateSampleInternal(smoothed, rules, ageMs, gpsEnabled)
-                            lastRefreshCompletedElapsedMs = SystemClock.elapsedRealtime()
-                            updateAdaptiveTracking(smoothed, rules, ageMs)
-                        }
-                    }
+                    processPrecisionLocations(result.locations)
                 }
+            }
+
+            // Parallel raw GPS_PROVIDER listener prevents OEM blended Wi-Fi/cell fixes
+            // from dominating continuous tracking inside/near 10m-25m zones.
+            val lm = runCatching {
+                context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            }.getOrNull()
+            if (lm != null && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                val listener = object : android.location.LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        processPrecisionLocations(listOf(location))
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }
+                rawPrecisionListener = listener
+                runCatching {
+                    lm.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        PRECISION_INTERVAL_MS,
+                        0f,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                }.onFailure { rawPrecisionListener = null }
             }
 
             runCatching {
                 fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
                     .addOnSuccessListener {
-                        Timber.i("Started continuous precision tracking (${PRECISION_INTERVAL_MS / 1000}s interval)")
+                        Timber.i("Started continuous precision tracking (${PRECISION_INTERVAL_MS / 1000}s fused + raw GPS)")
                     }
                     .addOnFailureListener { e ->
                         Timber.w(e, "Failed to start precision tracking")
                         synchronized(trackingLock) {
                             if (precisionCallback === callback) precisionCallback = null
                         }
-                        _diagnosticFlow.value = _diagnosticFlow.value.copy(precisionTrackingActive = false)
+                        if (rawPrecisionListener == null) {
+                            _diagnosticFlow.value = _diagnosticFlow.value.copy(precisionTrackingActive = false)
+                        }
                     }
                 precisionCallback = callback
                 _diagnosticFlow.value = _diagnosticFlow.value.copy(precisionTrackingActive = true)
@@ -355,13 +397,22 @@ class LocationStateRefresher @Inject constructor(
     }
 
     fun stopPrecisionTracking() {
-        val toRemove = synchronized(trackingLock) {
+        val (toRemove, rawToRemove) = synchronized(trackingLock) {
             val cb = precisionCallback
+            val raw = rawPrecisionListener
             precisionCallback = null
-            cb
-        } ?: return
+            rawPrecisionListener = null
+            cb to raw
+        }
+        if (toRemove == null && rawToRemove == null) return
         synchronized(rollingLock) { rollingSamples.clear() }
-        runCatching { fusedClient.removeLocationUpdates(toRemove) }
+        toRemove?.let { runCatching { fusedClient.removeLocationUpdates(it) } }
+        rawToRemove?.let { listener ->
+            runCatching {
+                val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                lm?.removeUpdates(listener)
+            }
+        }
         _diagnosticFlow.value = _diagnosticFlow.value.copy(precisionTrackingActive = false)
         Timber.i("Stopped continuous precision tracking (returned to low-power geofence mode)")
     }
@@ -561,7 +612,8 @@ class LocationStateRefresher @Inject constructor(
             accuracyMeters = loc.accuracy.takeIf { it > 0f } ?: 100f,
             timestampMs = loc.time,
             elapsedRealtimeMs = runCatching { loc.elapsedRealtimeNanos / 1_000_000L }.getOrNull()?.takeIf { it > 0L },
-            speedMps = if (loc.hasSpeed()) loc.speed else null
+            speedMps = if (loc.hasSpeed()) loc.speed else null,
+            provider = loc.provider
         )
 
         /**
@@ -579,6 +631,61 @@ class LocationStateRefresher @Inject constructor(
                 nowWallMs - sample.timestampMs
             }
             return if (raw in -5_000L..-1L) 0L else raw
+        }
+
+        /**
+         * Rejects single-frame multipath/cell teleport jumps (> 40 m/s implied speed with worse
+         * accuracy than the previous fix) so one noisy reflection cannot wipe good GPS samples.
+         */
+        internal fun isImplausibleJump(
+            previous: GeoSample,
+            current: GeoSample,
+            nowWallMs: Long = maxOf(previous.timestampMs, current.timestampMs),
+            nowElapsedMs: Long? = null,
+            maxSpeedMps: Float = 40f
+        ): Boolean {
+            val prevAge = computeAgeMs(previous, nowWallMs, nowElapsedMs)
+            val currAge = computeAgeMs(current, nowWallMs, nowElapsedMs)
+            val dtMs = (prevAge - currAge).coerceAtLeast(0L)
+            if (dtMs > 15_000L) return false
+            val dtSec = (dtMs / 1000f).coerceAtLeast(1f)
+            val dist = haversineMeters(previous.latitude, previous.longitude, current.latitude, current.longitude)
+            val impliedSpeed = dist / dtSec
+            val isMuchWorseAcc = current.accuracyMeters > previous.accuracyMeters * 1.4f || current.accuracyMeters > 25f
+            return dist > 35f && impliedSpeed > maxSpeedMps && isMuchWorseAcc
+        }
+
+        /**
+         * Observes live GNSS satellite lock count (used-in-fix / visible) for the map picker HUD.
+         * Returns a cleanup lambda that unregisters the callback cleanly.
+         */
+        @SuppressLint("MissingPermission")
+        fun observeGnssStatus(
+            context: Context,
+            onStatus: (usedInFix: Int, totalVisible: Int) -> Unit
+        ): () -> Unit {
+            if (!PermissionUtils.hasFineLocation(context)) return {}
+            val lm = runCatching {
+                context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            }.getOrNull() ?: return {}
+            val callback = object : GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: GnssStatus) {
+                    var used = 0
+                    val total = status.satelliteCount
+                    for (idx in 0 until total) {
+                        if (status.usedInFix(idx)) used++
+                    }
+                    onStatus(used, total)
+                }
+            }
+            val registered = runCatching {
+                lm.registerGnssStatusCallback(callback, Handler(Looper.getMainLooper()))
+            }.getOrDefault(false)
+            return if (registered) {
+                { runCatching { lm.unregisterGnssStatusCallback(callback) } }
+            } else {
+                {}
+            }
         }
 
         /**
@@ -861,20 +968,27 @@ class LocationStateRefresher @Inject constructor(
                 else -> samples.filter { it.accuracyMeters <= USABLE_BURST_MAX_ACCURACY_METERS }.ifEmpty { samples }
             }
 
-            // Spatial outlier rejection when >= 3 samples exist.
-            val usable = if (qualityFiltered.size >= 3) {
-                val sortedLats = qualityFiltered.map { it.latitude }.sorted()
-                val sortedLngs = qualityFiltered.map { it.longitude }.sorted()
-                val sortedAcc = qualityFiltered.map { it.accuracyMeters }.sorted()
+            // When at least 2 crisp satellite GPS fixes exist, drop non-GPS (Wi-Fi/cell/fused)
+            // fixes so indoor network triangulation never pulls a true satellite pin sideways.
+            val crispGps = qualityFiltered.filter {
+                it.provider.equals(LocationManager.GPS_PROVIDER, ignoreCase = true) && it.accuracyMeters <= 20f
+            }
+            val providerFiltered = if (crispGps.size >= 2) crispGps else qualityFiltered
+
+            // Tighter spatial outlier rejection when >= 3 samples exist.
+            val usable = if (providerFiltered.size >= 3) {
+                val sortedLats = providerFiltered.map { it.latitude }.sorted()
+                val sortedLngs = providerFiltered.map { it.longitude }.sorted()
+                val sortedAcc = providerFiltered.map { it.accuracyMeters }.sorted()
                 val medLat = sortedLats[sortedLats.size / 2]
                 val medLng = sortedLngs[sortedLngs.size / 2]
                 val medAcc = sortedAcc[sortedAcc.size / 2]
-                val maxSpread = maxOf(45f, medAcc * 2.5f)
-                qualityFiltered.filter {
+                val maxSpread = maxOf(25f, medAcc * 2.0f)
+                providerFiltered.filter {
                     haversineMeters(it.latitude, it.longitude, medLat, medLng) <= maxSpread
-                }.ifEmpty { qualityFiltered }
+                }.ifEmpty { providerFiltered }
             } else {
-                qualityFiltered
+                providerFiltered
             }
 
             val refWallMs = nowMs ?: usable.maxOf { it.timestampMs }
@@ -884,12 +998,19 @@ class LocationStateRefresher @Inject constructor(
             var weightedAccSum = 0.0
             var latestTime = 0L
             var latestElapsed: Long? = null
+            var bestProviderWeight = -1.0
+            var bestProvider: String? = null
 
             for (s in usable) {
                 val acc = s.accuracyMeters.coerceAtLeast(1f).toDouble()
                 val ageSec = (computeAgeMs(s, refWallMs, nowElapsedMs).coerceAtLeast(0L)) / 1000.0
                 val decay = kotlin.math.exp(-ageSec / TIME_DECAY_TAU_SECONDS)
-                val w = decay / (acc * acc)
+                val providerFactor = when {
+                    s.provider.equals(LocationManager.GPS_PROVIDER, ignoreCase = true) -> 1.4
+                    s.provider.equals(LocationManager.NETWORK_PROVIDER, ignoreCase = true) -> 0.65
+                    else -> 1.0
+                }
+                val w = (decay * providerFactor) / (acc * acc)
                 weightSum += w
                 latSum += s.latitude * w
                 lngSum += s.longitude * w
@@ -897,6 +1018,10 @@ class LocationStateRefresher @Inject constructor(
                 if (s.timestampMs > latestTime) latestTime = s.timestampMs
                 if (s.elapsedRealtimeMs != null && (latestElapsed == null || s.elapsedRealtimeMs > latestElapsed!!)) {
                     latestElapsed = s.elapsedRealtimeMs
+                }
+                if (w > bestProviderWeight && !s.provider.isNullOrBlank()) {
+                    bestProviderWeight = w
+                    bestProvider = s.provider
                 }
             }
 
@@ -906,7 +1031,8 @@ class LocationStateRefresher @Inject constructor(
                 longitude = lngSum / weightSum,
                 accuracyMeters = effectiveAcc,
                 timestampMs = latestTime,
-                elapsedRealtimeMs = latestElapsed
+                elapsedRealtimeMs = latestElapsed,
+                provider = bestProvider
             )
         }
 
@@ -955,6 +1081,16 @@ class LocationStateRefresher @Inject constructor(
 
         internal fun meetsRadiusTarget(accuracyMeters: Float, radiusMeters: Int): Boolean =
             accuracyMeters > 0f && accuracyMeters <= radiusMeters.coerceAtLeast(15).toFloat()
+
+        internal fun formatAccuracyMeters(accuracyMeters: Float): String =
+            if (accuracyMeters < 10f) "±${String.format(java.util.Locale.US, "%.1f", accuracyMeters)}m"
+            else "±${accuracyMeters.toInt()}m"
+
+        internal fun shortProviderLabel(provider: String?): String = when {
+            provider.equals(LocationManager.GPS_PROVIDER, ignoreCase = true) -> "GPS"
+            provider.equals(LocationManager.NETWORK_PROVIDER, ignoreCase = true) -> "Net"
+            else -> ""
+        }
 
         internal fun accuracyQualityLabel(accuracyMeters: Float): String = when {
             accuracyMeters <= 10f -> "±${accuracyMeters.toInt()}m · High"

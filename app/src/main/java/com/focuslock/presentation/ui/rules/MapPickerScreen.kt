@@ -95,6 +95,10 @@ fun MapPickerScreen(
     var radius by remember { mutableIntStateOf(initialRadius.coerceIn(10, 500)) }
     var locating by remember { mutableStateOf(false) }
     var fixAccuracy by remember { mutableStateOf<Float?>(null) }
+    var fixProvider by remember { mutableStateOf<String?>(null) }
+    var satellitesUsed by remember { mutableStateOf<Int?>(null) }
+    var satellitesTotal by remember { mutableStateOf<Int?>(null) }
+    var stopGnssObserver by remember { mutableStateOf<(() -> Unit)?>(null) }
     var gpsStatusHint by remember { mutableStateOf<String?>(null) }
     var locateJob by remember { mutableStateOf<Job?>(null) }
 
@@ -110,10 +114,13 @@ fun MapPickerScreen(
         OsmMapController(context, lat, lng, radius, hasInitialCoords) { newLat, newLng ->
             // Manual tap overrides ongoing GPS refinement so the pin never jumps back.
             locateJob?.cancel()
+            stopGnssObserver?.invoke()
+            stopGnssObserver = null
             locating = false
             lat = newLat
             lng = newLng
             fixAccuracy = null
+            fixProvider = null
             gpsStatusHint = null
         }
     }
@@ -126,6 +133,11 @@ fun MapPickerScreen(
         locating = true
         gpsStatusHint = null
         locateJob?.cancel()
+        stopGnssObserver?.invoke()
+        stopGnssObserver = LocationStateRefresher.observeGnssStatus(context) { used, total ->
+            satellitesUsed = used
+            satellitesTotal = total
+        }
         val targetAcc = radius.toFloat().coerceAtLeast(15f)
         var zoomedOnce = false
         locateJob = scope.launch {
@@ -139,6 +151,7 @@ fun MapPickerScreen(
                     lng = progress.longitude
                     val acc = progress.accuracyMeters.takeIf { it > 0f }
                     fixAccuracy = acc
+                    fixProvider = progress.provider
                     if (!zoomedOnce || (acc != null && acc <= targetAcc)) {
                         controller.moveTo(progress.latitude, progress.longitude, recommendedZoomForRadius(radius))
                         zoomedOnce = true
@@ -147,11 +160,14 @@ fun MapPickerScreen(
                 }
             )
             locating = false
+            stopGnssObserver?.invoke()
+            stopGnssObserver = null
             if (sample != null) {
                 lat = sample.latitude
                 lng = sample.longitude
                 val acc = sample.accuracyMeters.takeIf { it > 0f }
                 fixAccuracy = acc
+                fixProvider = sample.provider
                 val targetZoom = recommendedZoomForRadius(radius)
                 controller.moveTo(sample.latitude, sample.longitude, targetZoom)
                 controller.update(sample.latitude, sample.longitude, radius, acc)
@@ -159,7 +175,7 @@ fun MapPickerScreen(
                     PermissionUtils.hasOnlyCoarseLocation(context) ->
                         "Approximate location only — enable Precise location for ${radius}m accuracy."
                     sample.accuracyMeters > radius ->
-                        "GPS accuracy (±${sample.accuracyMeters.toInt()}m) is wider than ${radius}m. Move near a window or tap the map to fine-tune."
+                        "GPS accuracy (${LocationStateRefresher.formatAccuracyMeters(sample.accuracyMeters)}) is wider than ${radius}m. Move near a window or tap the map to fine-tune."
                     else -> null
                 }
             } else {
@@ -184,6 +200,8 @@ fun MapPickerScreen(
         controller.onResume()
         onDispose {
             locateJob?.cancel()
+            stopGnssObserver?.invoke()
+            stopGnssObserver = null
             controller.onPause()
             controller.onDetach()
         }
@@ -283,11 +301,17 @@ fun MapPickerScreen(
                     ) {
                         val targetMeters = radius.coerceAtLeast(15)
                         val liveAcc = fixAccuracy
+                        val satLabel = if (satellitesUsed != null && satellitesTotal != null) {
+                            " · ${satellitesUsed}/${satellitesTotal} sats"
+                        } else ""
+                        val provLabel = LocationStateRefresher.shortProviderLabel(fixProvider)
+                            .takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
+                        val accLabel = liveAcc?.let { LocationStateRefresher.formatAccuracyMeters(it) }
                         val pillText = when {
-                            locating && liveAcc != null -> "Refining GPS… ±${liveAcc.toInt()}m (target ≤${targetMeters}m)"
-                            locating -> "Refining GPS for ≤${targetMeters}m accuracy…"
-                            liveAcc != null && liveAcc <= radius.toFloat() -> "Accuracy ±${liveAcc.toInt()}m · Inside ${radius}m zone"
-                            liveAcc != null -> "Accuracy ±${liveAcc.toInt()}m · Tap map to fine-tune"
+                            locating && accLabel != null -> "Refining$provLabel… $accLabel$satLabel (≤${targetMeters}m)"
+                            locating -> "Locking satellites$satLabel (target ≤${targetMeters}m)…"
+                            accLabel != null && liveAcc <= radius.toFloat() -> "$accLabel$provLabel · Inside ${radius}m zone"
+                            accLabel != null -> "$accLabel$provLabel · Tap map to fine-tune"
                             else -> "Tap the map to move the pin"
                         }
                         Text(

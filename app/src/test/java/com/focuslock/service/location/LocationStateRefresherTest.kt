@@ -209,4 +209,35 @@ class LocationStateRefresherTest {
         assertEquals("±20m · Good", LocationStateRefresher.accuracyQualityLabel(20f))
         assertEquals("±40m · Weak", LocationStateRefresher.accuracyQualityLabel(40f))
     }
+
+    @Test
+    fun implausibleJumpRejectsMultipathTeleportButAllowsRealMovement() {
+        val good = GeoSample(28.61400, 77.20900, accuracyMeters = 7f, timestampMs = 10_000L, provider = "gps")
+        val teleport = GeoSample(28.61560, 77.21020, accuracyMeters = 32f, timestampMs = 11_000L, provider = "network") // ~212m in 1s
+        val walked = GeoSample(28.61415, 77.20900, accuracyMeters = 8f, timestampMs = 16_000L, provider = "gps") // ~17m in 6s
+
+        assertTrue(LocationStateRefresher.isImplausibleJump(good, teleport, nowWallMs = 11_000L))
+        assertFalse(LocationStateRefresher.isImplausibleJump(good, walked, nowWallMs = 16_000L))
+    }
+
+    @Test
+    fun weightedCentroidPrefersSatelliteGpsFixesOverNetworkFixes() {
+        val gps1 = GeoSample(28.61400, 77.20900, accuracyMeters = 10f, timestampMs = 10_000L, provider = "gps")
+        val gps2 = GeoSample(28.61402, 77.20902, accuracyMeters = 11f, timestampMs = 11_000L, provider = "gps")
+        val networkDrift = GeoSample(28.61445, 77.20945, accuracyMeters = 14f, timestampMs = 12_000L, provider = "network") // ~66m off
+
+        val result = LocationStateRefresher.computeWeightedCentroid(listOf(gps1, gps2, networkDrift), nowMs = 12_000L)!!
+        val drift = LocationStateRefresher.haversineMeters(result.latitude, result.longitude, 28.61401, 77.20901)
+        assertEquals("gps", result.provider)
+        assertTrue("Expected network drift to be dropped, drift was ${drift}m", drift < 5f)
+    }
+
+    @Test
+    fun formatAccuracyAndProviderHelpersWorkCleanly() {
+        assertEquals("±6.4m", LocationStateRefresher.formatAccuracyMeters(6.4f))
+        assertEquals("±14m", LocationStateRefresher.formatAccuracyMeters(14.2f))
+        assertEquals("GPS", LocationStateRefresher.shortProviderLabel("gps"))
+        assertEquals("Net", LocationStateRefresher.shortProviderLabel("network"))
+        assertEquals("", LocationStateRefresher.shortProviderLabel(null))
+    }
 }

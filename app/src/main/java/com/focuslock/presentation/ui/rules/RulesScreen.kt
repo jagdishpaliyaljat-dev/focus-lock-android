@@ -107,10 +107,13 @@ fun RulesScreen(
 
     val hasLocationRules = state.rules.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
     val gpsAcc = state.lastFixAccuracyMeters
+    val gpsSource = com.focuslock.service.location.LocationStateRefresher
+        .shortProviderLabel(state.lastFixProvider)
+        .takeIf { it.isNotEmpty() } ?: "GPS"
     val gpsStatusText = when {
         !state.gpsEnabled -> "Device Location (GPS) is OFF"
         state.isRefreshingLocation && gpsAcc != null ->
-            "Refining GPS… ±${gpsAcc.toInt()}m"
+            "Refining $gpsSource… ${com.focuslock.service.location.LocationStateRefresher.formatAccuracyMeters(gpsAcc)}"
         state.isRefreshingLocation -> "Refining live GPS fix…"
         gpsAcc != null && state.lastFixUpdatedWallMs > 0L -> {
             val ageSec = ((nowMs - state.lastFixUpdatedWallMs).coerceAtLeast(0L) / 1000L)
@@ -119,7 +122,7 @@ fun RulesScreen(
                 ageSec < 60L -> "${ageSec}s ago"
                 else -> "${ageSec / 60L}m ago"
             }
-            "GPS ±${gpsAcc.toInt()}m · $ageLabel"
+            "$gpsSource ${com.focuslock.service.location.LocationStateRefresher.formatAccuracyMeters(gpsAcc)} · $ageLabel"
         }
         else -> "Waiting for GPS fix"
     }
