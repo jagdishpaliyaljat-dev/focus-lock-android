@@ -147,4 +147,52 @@ class LocationStateRefresherTest {
         assertEquals(18.0, recommendedZoomForRadius(50), 0.01)
         assertEquals(15.0, recommendedZoomForRadius(500), 0.01)
     }
+
+    @Test
+    fun computeAgeMsPrefersMonotonicAndClampsSmallFutureSkew() {
+        val sample = GeoSample(28.6140, 77.2090, accuracyMeters = 8f, timestampMs = 102_000L, elapsedRealtimeMs = 50_000L)
+        assertEquals(3_000L, LocationStateRefresher.computeAgeMs(sample, nowWallMs = 100_000L, nowElapsedMs = 53_000L))
+
+        val skewedWall = GeoSample(28.6140, 77.2090, accuracyMeters = 8f, timestampMs = 102_000L)
+        assertEquals(0L, LocationStateRefresher.computeAgeMs(skewedWall, nowWallMs = 100_000L))
+    }
+
+    @Test
+    fun selectBestLastKnownDoesNotDropSlightlyFutureSkewedFreshFix() {
+        val now = 100_000L
+        val skewedGps = GeoSample(28.6140, 77.2090, accuracyMeters = 6f, timestampMs = now + 2_000L)
+        val chosen = LocationStateRefresher.selectBestLastKnown(listOf(skewedGps), nowMs = now)
+        assertNotNull(chosen)
+        assertEquals(6f, chosen!!.accuracyMeters, 0.01f)
+    }
+
+    @Test
+    fun rollingWindowResetsOnRealMovement() {
+        val start = GeoSample(28.61400, 77.20900, accuracyMeters = 8f, timestampMs = 1_000L)
+        val slightJitter = GeoSample(28.61403, 77.20902, accuracyMeters = 8f, timestampMs = 6_000L)
+        val walkedAway = GeoSample(28.61420, 77.20900, accuracyMeters = 8f, timestampMs = 11_000L) // ~22m north
+        val movingFast = GeoSample(28.61402, 77.20900, accuracyMeters = 10f, timestampMs = 6_000L, speedMps = 1.4f)
+
+        assertFalse(LocationStateRefresher.shouldResetRollingWindow(start, slightJitter))
+        assertTrue(LocationStateRefresher.shouldResetRollingWindow(start, walkedAway))
+        assertTrue(LocationStateRefresher.shouldResetRollingWindow(start, movingFast))
+    }
+
+    @Test
+    fun guaranteedFarOutsideAllowsExitEvenWithWeakerAccuracy() {
+        // 150m away with ±45m accuracy from a 25m zone -> 150 - 45 = 105 > 40 => definitely outside.
+        assertTrue(LocationStateRefresher.isGuaranteedFarOutside(ageMs = 5_000L, distanceMeters = 150f, radiusMeters = 25, accuracyMeters = 45f))
+        // 60m away with ±45m accuracy from a 25m zone -> 60 - 45 = 15 <= 40 => not guaranteed.
+        assertFalse(LocationStateRefresher.isGuaranteedFarOutside(ageMs = 5_000L, distanceMeters = 60f, radiusMeters = 25, accuracyMeters = 45f))
+        // Stale fix never triggers guaranteed exit.
+        assertFalse(LocationStateRefresher.isGuaranteedFarOutside(ageMs = 90_000L, distanceMeters = 200f, radiusMeters = 25, accuracyMeters = 40f))
+    }
+
+    @Test
+    fun weightedCentroidReportsRealisticEffectiveAccuracy() {
+        val sharp = GeoSample(28.61400, 77.20900, accuracyMeters = 6f, timestampMs = 10_000L)
+        val coarser = GeoSample(28.61401, 77.20901, accuracyMeters = 18f, timestampMs = 10_000L)
+        val result = LocationStateRefresher.computeWeightedCentroid(listOf(sharp, coarser), nowMs = 10_000L)!!
+        assertTrue("Effective accuracy should be weighted (>6m and <18m), was ${result.accuracyMeters}", result.accuracyMeters in 6.5f..10f)
+    }
 }

@@ -126,8 +126,15 @@ fun MapPickerScreen(
         locateJob = scope.launch {
             val sample = LocationStateRefresher.fetchAccurateFix(
                 context = context,
-                maxSamples = 4,
-                timeoutMs = 10_000L
+                maxSamples = 6,
+                timeoutMs = 12_000L,
+                onProgress = { progress ->
+                    lat = progress.latitude
+                    lng = progress.longitude
+                    fixAccuracy = progress.accuracyMeters.takeIf { it > 0f }
+                    controller.moveTo(progress.latitude, progress.longitude, recommendedZoomForRadius(radius))
+                    controller.update(progress.latitude, progress.longitude, radius, fixAccuracy)
+                }
             )
             locating = false
             if (sample != null) {

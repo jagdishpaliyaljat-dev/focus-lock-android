@@ -721,10 +721,12 @@ private fun TimePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val use24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
     val pickerState = rememberTimePickerState(
         initialHour = (initialMinuteOfDay / 60).coerceIn(0, 23),
         initialMinute = (initialMinuteOfDay % 60).coerceIn(0, 59),
-        is24Hour = true
+        is24Hour = use24Hour
     )
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -28,6 +28,9 @@ data class RulesUiState(
     val pendingChangesByRuleId: Map<String, PendingRuleChangeEntity> = emptyMap(),
     val ruleDistancesMeters: Map<String, Float> = emptyMap(),
     val lastFixAccuracyMeters: Float? = null,
+    val lastFixUpdatedWallMs: Long = 0L,
+    val isRefreshingLocation: Boolean = false,
+    val gpsEnabled: Boolean = true,
     val isLoading: Boolean = true
 )
 
@@ -56,14 +59,21 @@ class RulesViewModel @Inject constructor(
             pendingChangesByRuleId = pending.associateBy { it.ruleId },
             ruleDistancesMeters = diagnostic.ruleDistancesMeters,
             lastFixAccuracyMeters = diagnostic.lastSample?.accuracyMeters,
+            lastFixUpdatedWallMs = diagnostic.lastUpdatedWallMs,
+            isRefreshingLocation = diagnostic.isRefreshing,
+            gpsEnabled = diagnostic.gpsEnabled,
             isLoading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RulesUiState())
 
     fun clearMessage() { _message.value = null }
 
-    fun refreshLocation() {
-        locationStateRefresher.requestRefresh(freshFix = true)
+    fun refreshLocation(force: Boolean = true) {
+        locationStateRefresher.requestRefresh(
+            freshFix = true,
+            forcePrecision = force,
+            minIntervalMs = if (force) 0L else 10_000L
+        )
     }
 
     fun cancelPendingChange(ruleId: String) {

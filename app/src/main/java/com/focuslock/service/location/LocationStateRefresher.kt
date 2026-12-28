@@ -51,7 +51,10 @@ data class GeoSample(
     val latitude: Double,
     val longitude: Double,
     val accuracyMeters: Float,
-    val timestampMs: Long
+    val timestampMs: Long,
+    /** Monotonic elapsedRealtime timestamp (ms) when available; avoids wall-clock skew. */
+    val elapsedRealtimeMs: Long? = null,
+    val speedMps: Float? = null
 )
 
 /** Live diagnostic state for rules UI and troubleshooting. */
@@ -59,17 +62,20 @@ data class LocationDiagnostic(
     val lastSample: GeoSample? = null,
     val ruleDistancesMeters: Map<String, Float> = emptyMap(),
     val precisionTrackingActive: Boolean = false,
-    val gpsEnabled: Boolean = true
+    val gpsEnabled: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val lastUpdatedWallMs: Long = 0L
 )
 
 /**
  * High-accuracy, battery-aware location engine built to make small zones (10-50m) reliable:
- * - Multi-sample inverse-variance weighted centroid averaging with spatial outlier rejection
- * - Accuracy-aware last-known selection (never lets a newer 500m cell fix beat a fresh 8m GPS fix)
- * - Zero-stale high-accuracy CurrentLocationRequest fallback
+ * - Multi-sample inverse-variance + time-decay weighted centroid with spatial outlier rejection
+ * - Motion-aware rolling buffer reset (never smears old positions when walking in/out)
+ * - Accuracy-aware last-known selection with monotonic age handling (no negative-age drops)
+ * - High-accuracy burst combining FusedLocationProvider (zero batching) + raw GPS_PROVIDER assist
  * - Mock/spoofed location rejection
- * - Adaptive continuous high-accuracy tracking when near/inside a zone, auto-stopping when far
- * - Accuracy-gated activation (rejects coarse cell fixes) & 2-hit debounce hysteresis on exit
+ * - Adaptive continuous high-accuracy tracking (5s) when near/inside a zone, auto-stopping when far
+ * - Accuracy-gated activation, guaranteed far-outside exit, & 2-hit debounce hysteresis
  */
 @Singleton
 class LocationStateRefresher @Inject constructor(
@@ -92,13 +98,22 @@ class LocationStateRefresher @Inject constructor(
     private val trackingLock = Any()
     @Volatile private var precisionCallback: LocationCallback? = null
     @Volatile private var precisionKeepAliveUntilElapsedMs: Long = 0L
+    @Volatile private var lastRefreshCompletedElapsedMs: Long = 0L
 
     private val _diagnosticFlow = MutableStateFlow(LocationDiagnostic())
     val diagnosticFlow: StateFlow<LocationDiagnostic> = _diagnosticFlow.asStateFlow()
 
     fun isPrecisionTrackingActive(): Boolean = precisionCallback != null
 
-    fun requestRefresh(freshFix: Boolean = false, forcePrecision: Boolean = false) {
+    fun requestRefresh(
+        freshFix: Boolean = false,
+        forcePrecision: Boolean = false,
+        minIntervalMs: Long = 0L
+    ) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (minIntervalMs > 0L && nowElapsed - lastRefreshCompletedElapsedMs < minIntervalMs) {
+            return
+        }
         scope.launch {
             runCatching { refreshNow(freshFix, forcePrecision) }
                 .onFailure { Timber.w(it, "Location state refresh failed") }
@@ -142,7 +157,8 @@ class LocationStateRefresher @Inject constructor(
                 stopPrecisionTracking()
                 _diagnosticFlow.value = _diagnosticFlow.value.copy(
                     precisionTrackingActive = false,
-                    gpsEnabled = gpsEnabled
+                    gpsEnabled = gpsEnabled,
+                    isRefreshing = false
                 )
                 return@withLock 0
             }
@@ -156,61 +172,103 @@ class LocationStateRefresher @Inject constructor(
                     lastSample = _diagnosticFlow.value.lastSample,
                     ruleDistancesMeters = emptyMap(),
                     precisionTrackingActive = false,
-                    gpsEnabled = gpsEnabled
+                    gpsEnabled = gpsEnabled,
+                    isRefreshing = false,
+                    lastUpdatedWallMs = _diagnosticFlow.value.lastUpdatedWallMs
                 )
                 return@withLock 0
             }
             pruneRuleStates(rules.mapTo(mutableSetOf()) { it.id })
 
-            val nowMs = System.currentTimeMillis()
-            val allLastKnown = collectLastKnownSamples()
-            val freshLastKnown = selectBestLastKnown(allLastKnown, nowMs, MAX_LAST_KNOWN_AGE_MS)
-            val staleFallback = allLastKnown.maxByOrNull { it.timestampMs }
-
-            val anyRuleActive = rules.any { it.id in blockingStateStore.locationActiveRuleIdsFlow.value }
-            val nearZone = (freshLastKnown ?: staleFallback)?.let { isNearAnyZone(it, rules) } ?: false
-            val useHighAccuracy = freshFix || forcePrecision || nearZone || anyRuleActive
-
-            val resolved: GeoSample = when {
-                useHighAccuracy -> {
-                    sampleBestFix(fusedClient, maxSamples = MAX_BURST_SAMPLES, timeoutMs = BURST_TIMEOUT_MS)
-                        ?: singleCurrentLocation(fusedClient, highAccuracy = true, timeoutMs = CURRENT_LOC_TIMEOUT_MS)
-                        ?: freshLastKnown
-                        ?: staleFallback
-                }
-                freshLastKnown != null -> freshLastKnown
-                else -> {
-                    // Never silently reuse a stale fix from earlier in the day!
-                    singleCurrentLocation(fusedClient, highAccuracy = false, timeoutMs = CURRENT_LOC_TIMEOUT_MS)
-                        ?: sampleBestFix(fusedClient, maxSamples = 3, timeoutMs = 8_000L)
-                        ?: staleFallback
-                }
-            } ?: run {
-                _diagnosticFlow.value = _diagnosticFlow.value.copy(gpsEnabled = gpsEnabled)
-                return@withLock 0
-            }
-
-            val resolvedAgeMs = (System.currentTimeMillis() - resolved.timestampMs).coerceAtLeast(0L)
-            val activated = evaluateSampleInternal(resolved, rules, resolvedAgeMs, gpsEnabled)
-
-            if (forcePrecision) {
-                activatePrecisionWindow()
-            } else {
-                updateAdaptiveTracking(resolved, rules, resolvedAgeMs)
-            }
-
-            Timber.i(
-                "Location refresh (%s): %.5f,%.5f acc=%.1fm age=%dms rules=%d activated=%d precision=%s",
-                if (useHighAccuracy) "HIGH-BURST" else "BALANCED",
-                resolved.latitude,
-                resolved.longitude,
-                resolved.accuracyMeters,
-                resolvedAgeMs,
-                rules.size,
-                activated,
-                isPrecisionTrackingActive()
+            _diagnosticFlow.value = _diagnosticFlow.value.copy(
+                gpsEnabled = gpsEnabled,
+                isRefreshing = true
             )
-            activated
+
+            try {
+                val nowMs = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val allLastKnown = collectLastKnownSamples()
+                val freshLastKnown = selectBestLastKnown(
+                    candidates = allLastKnown,
+                    nowMs = nowMs,
+                    maxAgeMs = MAX_LAST_KNOWN_AGE_MS,
+                    nowElapsedMs = nowElapsed
+                )
+                val staleFallback = allLastKnown.maxByOrNull { it.timestampMs }
+
+                val anyRuleActive = rules.any { it.id in blockingStateStore.locationActiveRuleIdsFlow.value }
+                val nearZone = (freshLastKnown ?: staleFallback)?.let { isNearAnyZone(it, rules) } ?: false
+                val useHighAccuracy = freshFix || forcePrecision || nearZone || anyRuleActive ||
+                    (freshLastKnown != null && freshLastKnown.accuracyMeters > GOOD_FIX_METERS)
+
+                val resolved: GeoSample = when {
+                    useHighAccuracy -> {
+                        sampleBestFix(
+                            context = context,
+                            fusedClient = fusedClient,
+                            maxSamples = MAX_BURST_SAMPLES,
+                            timeoutMs = BURST_TIMEOUT_MS,
+                            onProgress = { progressSample ->
+                                // Push live refining accuracy to diagnostics while sampling.
+                                _diagnosticFlow.value = _diagnosticFlow.value.copy(
+                                    lastSample = progressSample,
+                                    gpsEnabled = gpsEnabled,
+                                    isRefreshing = true,
+                                    lastUpdatedWallMs = System.currentTimeMillis()
+                                )
+                            }
+                        )
+                            ?: singleCurrentLocation(fusedClient, highAccuracy = true, timeoutMs = CURRENT_LOC_TIMEOUT_MS)
+                            ?: freshLastKnown
+                            ?: staleFallback
+                    }
+                    freshLastKnown != null -> freshLastKnown
+                    else -> {
+                        // Never silently reuse a stale fix from earlier in the day.
+                        singleCurrentLocation(fusedClient, highAccuracy = false, timeoutMs = CURRENT_LOC_TIMEOUT_MS)
+                            ?: sampleBestFix(context, fusedClient, maxSamples = 4, timeoutMs = 8_000L)
+                            ?: staleFallback
+                    }
+                } ?: run {
+                    _diagnosticFlow.value = _diagnosticFlow.value.copy(
+                        gpsEnabled = gpsEnabled,
+                        isRefreshing = false
+                    )
+                    return@withLock 0
+                }
+
+                // Seed rolling buffer with fresh burst fix so subsequent tracking starts accurately.
+                synchronized(rollingLock) {
+                    rollingSamples.clear()
+                    rollingSamples.add(resolved)
+                }
+
+                val resolvedAgeMs = computeAgeMs(resolved, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+                val activated = evaluateSampleInternal(resolved, rules, resolvedAgeMs, gpsEnabled)
+                lastRefreshCompletedElapsedMs = SystemClock.elapsedRealtime()
+
+                if (forcePrecision) {
+                    activatePrecisionWindow()
+                } else {
+                    updateAdaptiveTracking(resolved, rules, resolvedAgeMs)
+                }
+
+                Timber.i(
+                    "Location refresh (%s): %.5f,%.5f acc=%.1fm age=%dms rules=%d activated=%d precision=%s",
+                    if (useHighAccuracy) "HIGH-BURST" else "BALANCED",
+                    resolved.latitude,
+                    resolved.longitude,
+                    resolved.accuracyMeters,
+                    resolvedAgeMs,
+                    rules.size,
+                    activated,
+                    isPrecisionTrackingActive()
+                )
+                activated
+            } finally {
+                _diagnosticFlow.value = _diagnosticFlow.value.copy(isRefreshing = false)
+            }
         }
     }
 
@@ -221,6 +279,7 @@ class LocationStateRefresher @Inject constructor(
             if (precisionCallback != null) return
             val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, PRECISION_INTERVAL_MS)
                 .setMinUpdateIntervalMillis(PRECISION_MIN_INTERVAL_MS)
+                .setMaxUpdateDelayMillis(0L) // Deliver live; never batch updates
                 .setGranularity(Granularity.GRANULARITY_FINE)
                 // Always deliver fixes immediately instead of stalling indefinitely indoors.
                 .setWaitForAccurateLocation(false)
@@ -229,19 +288,28 @@ class LocationStateRefresher @Inject constructor(
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
                     val nowMs = System.currentTimeMillis()
+                    val nowElapsed = SystemClock.elapsedRealtime()
                     val validNew = result.locations
                         .filterNot { isMock(it) }
                         .filter { it.accuracy > 0f }
                         .map(::toGeoSample)
+                        .filter { computeAgeMs(it, nowMs, nowElapsed) <= MAX_PRECISION_FIX_AGE_MS }
                     if (validNew.isEmpty()) return
 
                     val smoothed = synchronized(rollingLock) {
-                        rollingSamples.addAll(validNew)
-                        rollingSamples.removeAll { (nowMs - it.timestampMs) > ROLLING_WINDOW_MS }
+                        rollingSamples.removeAll { computeAgeMs(it, nowMs, nowElapsed) > ROLLING_WINDOW_MS }
+                        for (sample in validNew) {
+                            // Clear old rolling fixes if user is actually moving so distance never lags.
+                            val prev = rollingSamples.lastOrNull()
+                            if (prev != null && shouldResetRollingWindow(prev, sample)) {
+                                rollingSamples.clear()
+                            }
+                            rollingSamples.add(sample)
+                        }
                         while (rollingSamples.size > MAX_ROLLING_SAMPLES) {
                             rollingSamples.removeAt(0)
                         }
-                        computeWeightedCentroid(rollingSamples.toList())
+                        computeWeightedCentroid(rollingSamples.toList(), nowMs = nowMs, nowElapsedMs = nowElapsed)
                     } ?: return
 
                     scope.launch {
@@ -252,9 +320,10 @@ class LocationStateRefresher @Inject constructor(
                                 return@withLock
                             }
                             pruneRuleStates(rules.mapTo(mutableSetOf()) { it.id })
-                            val ageMs = (System.currentTimeMillis() - smoothed.timestampMs).coerceAtLeast(0L)
+                            val ageMs = computeAgeMs(smoothed, System.currentTimeMillis(), SystemClock.elapsedRealtime())
                             val gpsEnabled = PermissionUtils.isLocationServicesEnabled(context)
                             evaluateSampleInternal(smoothed, rules, ageMs, gpsEnabled)
+                            lastRefreshCompletedElapsedMs = SystemClock.elapsedRealtime()
                             updateAdaptiveTracking(smoothed, rules, ageMs)
                         }
                     }
@@ -333,8 +402,10 @@ class LocationStateRefresher @Inject constructor(
 
             val canActivateWithFix = isAcceptableForActivation(ageMs, resolved.accuracyMeters, rule.radiusMeters)
             val inside = canActivateWithFix && isInside(dist, rule.radiusMeters, resolved.accuracyMeters)
-            val clearlyOutside = canDeactivateWithFix &&
-                isClearlyOutside(dist, rule.radiusMeters, resolved.accuracyMeters)
+            val guaranteedFarOutside = isGuaranteedFarOutside(ageMs, dist, rule.radiusMeters, resolved.accuracyMeters)
+            val clearlyOutside = (canDeactivateWithFix &&
+                isClearlyOutside(dist, rule.radiusMeters, resolved.accuracyMeters)) ||
+                guaranteedFarOutside
 
             when {
                 inside -> {
@@ -345,7 +416,8 @@ class LocationStateRefresher @Inject constructor(
                 clearlyOutside -> {
                     val count = (outsideStreak[rule.id] ?: 0) + 1
                     outsideStreak[rule.id] = count
-                    if (count >= EXIT_DEBOUNCE_HITS) {
+                    // If guaranteed mathematically far outside, unlock immediately on 1st hit.
+                    if (guaranteedFarOutside || count >= EXIT_DEBOUNCE_HITS) {
                         outsideStreak.remove(rule.id)
                         blockingStateStore.setLocationActive(rule.id, false)
                     } else {
@@ -371,7 +443,9 @@ class LocationStateRefresher @Inject constructor(
             lastSample = resolved,
             ruleDistancesMeters = ruleDistances.toMap(),
             precisionTrackingActive = isPrecisionTrackingActive(),
-            gpsEnabled = gpsEnabled
+            gpsEnabled = gpsEnabled,
+            isRefreshing = _diagnosticFlow.value.isRefreshing,
+            lastUpdatedWallMs = System.currentTimeMillis()
         )
         return activated
     }
@@ -442,20 +516,25 @@ class LocationStateRefresher @Inject constructor(
         private const val STOP_PRECISION_BUFFER_METERS = 350f
         private const val MAX_NEAR_UNCERTAINTY_PAD_METERS = 1_500f
 
-        private const val MAX_BURST_SAMPLES = 5
+        private const val MAX_BURST_SAMPLES = 6
         private const val BURST_TIMEOUT_MS = 12_000L
         private const val CURRENT_LOC_TIMEOUT_MS = 10_000L
-        private const val CRISP_FIX_METERS = 12f
-        private const val GOOD_FIX_METERS = 25f
-        private const val USABLE_BURST_MAX_ACCURACY_METERS = 100f
+        private const val ULTRA_CRISP_FIX_METERS = 6f
+        private const val CRISP_FIX_METERS = 10f
+        private const val GOOD_FIX_METERS = 20f
+        private const val USABLE_BURST_MAX_ACCURACY_METERS = 50f
 
-        private const val PRECISION_INTERVAL_MS = 10_000L
-        private const val PRECISION_MIN_INTERVAL_MS = 5_000L
+        private const val PRECISION_INTERVAL_MS = 5_000L
+        private const val PRECISION_MIN_INTERVAL_MS = 2_500L
         private const val PRECISION_WINDOW_MS = 90_000L
-        private const val ROLLING_WINDOW_MS = 25_000L
+        private const val MAX_PRECISION_FIX_AGE_MS = 20_000L
+        private const val ROLLING_WINDOW_MS = 15_000L
         private const val MAX_ROLLING_SAMPLES = 3
+        private const val MOTION_SPEED_THRESHOLD_MPS = 0.9f
+        private const val TIME_DECAY_TAU_SECONDS = 12.0
 
-        private const val MAX_LAST_KNOWN_AGE_MS = 45_000L
+        private const val MAX_LAST_KNOWN_AGE_MS = 25_000L
+        private const val MAX_BURST_SAMPLE_AGE_MS = 12_000L
         private const val MAX_ACTIVATION_AGE_MS = 90_000L
         private const val MAX_ACTIVATION_ACCURACY_FLOOR_METERS = 50f
         private const val MAX_DEACTIVATION_AGE_MS = 60_000L
@@ -475,76 +554,183 @@ class LocationStateRefresher @Inject constructor(
             latitude = loc.latitude,
             longitude = loc.longitude,
             accuracyMeters = loc.accuracy.takeIf { it > 0f } ?: 100f,
-            timestampMs = loc.time
+            timestampMs = loc.time,
+            elapsedRealtimeMs = runCatching { loc.elapsedRealtimeNanos / 1_000_000L }.getOrNull()?.takeIf { it > 0L },
+            speedMps = if (loc.hasSpeed()) loc.speed else null
         )
 
         /**
+         * Monotonic-first sample age calculation. Clamps slight future clock skew (<= 5s) to 0ms
+         * so valid fresh fixes are never discarded due to GNSS/wall-clock drift.
+         */
+        internal fun computeAgeMs(
+            sample: GeoSample,
+            nowWallMs: Long,
+            nowElapsedMs: Long? = null
+        ): Long {
+            val raw = if (sample.elapsedRealtimeMs != null && nowElapsedMs != null && nowElapsedMs > 0L) {
+                nowElapsedMs - sample.elapsedRealtimeMs
+            } else {
+                nowWallMs - sample.timestampMs
+            }
+            return if (raw in -5_000L..-1L) 0L else raw
+        }
+
+        /**
+         * Detects real movement so the rolling average never drags distance backward toward an
+         * old position when the user walks out of (or into) a 10m/25m zone.
+         */
+        internal fun shouldResetRollingWindow(previous: GeoSample, current: GeoSample): Boolean {
+            val speed = current.speedMps ?: 0f
+            if (speed >= MOTION_SPEED_THRESHOLD_MPS && current.accuracyMeters <= 25f) return true
+            val dist = haversineMeters(previous.latitude, previous.longitude, current.latitude, current.longitude)
+            val threshold = maxOf(12f, minOf(previous.accuracyMeters, current.accuracyMeters) * 1.25f)
+            return dist >= threshold && current.accuracyMeters <= 25f
+        }
+
+        /**
          * Shared high-accuracy multi-sample fetcher used by both background evaluation
-         * and [com.focuslock.presentation.ui.rules.MapPickerScreen] so pins saved for 25m
-         * zones are centered on an accurate GPS centroid rather than a stale cached fix.
+         * and [com.focuslock.presentation.ui.rules.MapPickerScreen] so pins saved for 10m/25m
+         * zones are centered on a live accurate GPS centroid rather than a coarse cached fix.
          */
         @SuppressLint("MissingPermission")
         suspend fun fetchAccurateFix(
             context: Context,
-            maxSamples: Int = 4,
-            timeoutMs: Long = 10_000L
+            maxSamples: Int = 6,
+            timeoutMs: Long = 12_000L,
+            onProgress: ((GeoSample) -> Unit)? = null
         ): GeoSample? {
             if (!PermissionUtils.hasFineLocation(context) && !PermissionUtils.hasCoarseLocation(context)) {
                 return null
             }
             val client = LocationServices.getFusedLocationProviderClient(context)
-            return sampleBestFix(client, maxSamples = maxSamples, timeoutMs = timeoutMs)
-                ?: singleCurrentLocation(client, highAccuracy = PermissionUtils.hasFineLocation(context), timeoutMs = CURRENT_LOC_TIMEOUT_MS)
+            return sampleBestFix(
+                context = context,
+                fusedClient = client,
+                maxSamples = maxSamples,
+                timeoutMs = timeoutMs,
+                onProgress = onProgress
+            ) ?: singleCurrentLocation(
+                fusedClient = client,
+                highAccuracy = PermissionUtils.hasFineLocation(context),
+                timeoutMs = CURRENT_LOC_TIMEOUT_MS
+            )
         }
 
         @SuppressLint("MissingPermission")
         private suspend fun sampleBestFix(
+            context: Context,
             fusedClient: FusedLocationProviderClient,
             maxSamples: Int,
-            timeoutMs: Long
+            timeoutMs: Long,
+            onProgress: ((GeoSample) -> Unit)? = null
         ): GeoSample? {
             val usableSamples = mutableListOf<GeoSample>()
             val fallbackSamples = mutableListOf<GeoSample>()
             val lock = Any()
+            var finished = false
+            var lastReportedAcc = Float.MAX_VALUE
+            val locationManager = runCatching {
+                context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            }.getOrNull()
 
             val completed = withTimeoutOrNull(timeoutMs) {
                 suspendCancellableCoroutine<GeoSample?> { cont ->
                     val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
                         .setMinUpdateIntervalMillis(500L)
+                        .setMaxUpdateDelayMillis(0L)
                         .setGranularity(Granularity.GRANULARITY_FINE)
-                        // Crucial for indoor 25m zones: receive fused fixes immediately instead of stalling to timeout.
+                        // Crucial for indoor 10-25m zones: receive fixes immediately instead of stalling to timeout.
                         .setWaitForAccurateLocation(false)
-                        .setMaxUpdates(maxSamples + 2)
+                        .setMaxUpdates(maxSamples + 4)
                         .build()
+
+                    var rawGpsListener: android.location.LocationListener? = null
+
+                    fun processLocation(loc: Location, fusedCallback: LocationCallback) {
+                        if (isMock(loc)) {
+                            Timber.w("Rejected mock location fix")
+                            return
+                        }
+                        if (loc.accuracy <= 0f) return
+                        val nowWall = System.currentTimeMillis()
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val sample = toGeoSample(loc)
+                        val ageMs = computeAgeMs(sample, nowWall, nowElapsed)
+                        if (ageMs > MAX_BURST_SAMPLE_AGE_MS) return
+
+                        var progressUpdate: GeoSample? = null
+                        val doneSample = synchronized(lock) {
+                            if (finished) return@synchronized null
+                            fallbackSamples.add(sample)
+                            if (sample.accuracyMeters <= USABLE_BURST_MAX_ACCURACY_METERS) {
+                                usableSamples.add(sample)
+                            }
+                            val currentBest = computeWeightedCentroid(
+                                if (usableSamples.isNotEmpty()) usableSamples.toList() else fallbackSamples.toList(),
+                                nowMs = nowWall,
+                                nowElapsedMs = nowElapsed
+                            )
+                            if (currentBest != null && currentBest.accuracyMeters < lastReportedAcc - 0.5f) {
+                                lastReportedAcc = currentBest.accuracyMeters
+                                progressUpdate = currentBest
+                            }
+                            val ultraCrispCount = usableSamples.count { it.accuracyMeters <= ULTRA_CRISP_FIX_METERS }
+                            val crispCount = usableSamples.count { it.accuracyMeters <= CRISP_FIX_METERS }
+                            val goodCount = usableSamples.count { it.accuracyMeters <= GOOD_FIX_METERS }
+                            val completedFix = when {
+                                ultraCrispCount >= 2 -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
+                                crispCount >= 3 -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
+                                goodCount >= maxSamples -> computeWeightedCentroid(usableSamples.toList(), nowWall, nowElapsed)
+                                else -> null
+                            }
+                            if (completedFix != null) finished = true
+                            completedFix
+                        }
+
+                        progressUpdate?.let { p -> runCatching { onProgress?.invoke(p) } }
+
+                        if (doneSample != null) {
+                            runCatching { fusedClient.removeLocationUpdates(fusedCallback) }
+                            rawGpsListener?.let { l -> runCatching { locationManager?.removeUpdates(l) } }
+                            if (cont.isActive) cont.resume(doneSample)
+                        }
+                    }
 
                     val callback = object : LocationCallback() {
                         override fun onLocationResult(result: LocationResult) {
-                            val doneSample = synchronized(lock) {
-                                for (loc in result.locations) {
-                                    if (isMock(loc)) {
-                                        Timber.w("Rejected mock location fix")
-                                        continue
-                                    }
-                                    if (loc.accuracy <= 0f) continue
-                                    val sample = toGeoSample(loc)
-                                    fallbackSamples.add(sample)
-                                    if (sample.accuracyMeters <= USABLE_BURST_MAX_ACCURACY_METERS) {
-                                        usableSamples.add(sample)
-                                    }
-                                }
-                                val crispCount = usableSamples.count { it.accuracyMeters <= CRISP_FIX_METERS }
-                                val goodCount = usableSamples.count { it.accuracyMeters <= GOOD_FIX_METERS }
-                                when {
-                                    usableSamples.size >= maxSamples -> computeWeightedCentroid(usableSamples.toList())
-                                    crispCount >= 2 -> computeWeightedCentroid(usableSamples.toList())
-                                    goodCount >= 3 -> computeWeightedCentroid(usableSamples.toList())
-                                    else -> null
-                                }
+                            for (loc in result.locations) {
+                                processLocation(loc, this)
                             }
-                            if (doneSample != null) {
-                                runCatching { fusedClient.removeLocationUpdates(this) }
-                                if (cont.isActive) cont.resume(doneSample)
+                        }
+                    }
+
+                    // Parallel raw GPS_PROVIDER listener helps on OEM ROMs where Play Services
+                    // blends coarse Wi-Fi/cell fixes under battery saver mode.
+                    if (PermissionUtils.hasFineLocation(context) && locationManager != null) {
+                        val gpsEnabled = runCatching {
+                            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                        }.getOrDefault(false)
+                        if (gpsEnabled) {
+                            val listener = object : android.location.LocationListener {
+                                override fun onLocationChanged(location: Location) {
+                                    processLocation(location, callback)
+                                }
+                                @Deprecated("Deprecated in Java")
+                                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                                override fun onProviderEnabled(provider: String) {}
+                                override fun onProviderDisabled(provider: String) {}
                             }
+                            rawGpsListener = listener
+                            runCatching {
+                                locationManager.requestLocationUpdates(
+                                    LocationManager.GPS_PROVIDER,
+                                    1_000L,
+                                    0f,
+                                    listener,
+                                    Looper.getMainLooper()
+                                )
+                            }.onFailure { rawGpsListener = null }
                         }
                     }
 
@@ -552,22 +738,33 @@ class LocationStateRefresher @Inject constructor(
                         fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
                             .addOnFailureListener {
                                 runCatching { fusedClient.removeLocationUpdates(callback) }
+                                rawGpsListener?.let { l -> runCatching { locationManager?.removeUpdates(l) } }
                                 val best = synchronized(lock) {
-                                    computeWeightedCentroid(if (usableSamples.isNotEmpty()) usableSamples.toList() else fallbackSamples.toList())
+                                    computeWeightedCentroid(
+                                        if (usableSamples.isNotEmpty()) usableSamples.toList() else fallbackSamples.toList(),
+                                        nowMs = System.currentTimeMillis(),
+                                        nowElapsedMs = SystemClock.elapsedRealtime()
+                                    )
                                 }
                                 if (cont.isActive) cont.resume(best)
                             }
                     }.onFailure {
+                        rawGpsListener?.let { l -> runCatching { locationManager?.removeUpdates(l) } }
                         if (cont.isActive) cont.resume(null)
                     }
 
                     cont.invokeOnCancellation {
                         runCatching { fusedClient.removeLocationUpdates(callback) }
+                        rawGpsListener?.let { l -> runCatching { locationManager?.removeUpdates(l) } }
                     }
                 }
             }
             return completed ?: synchronized(lock) {
-                computeWeightedCentroid(if (usableSamples.isNotEmpty()) usableSamples.toList() else fallbackSamples.toList())
+                computeWeightedCentroid(
+                    if (usableSamples.isNotEmpty()) usableSamples.toList() else fallbackSamples.toList(),
+                    nowMs = System.currentTimeMillis(),
+                    nowElapsedMs = SystemClock.elapsedRealtime()
+                )
             }
         }
 
@@ -580,7 +777,7 @@ class LocationStateRefresher @Inject constructor(
             val request = CurrentLocationRequest.Builder()
                 .setPriority(if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY)
                 .setGranularity(if (highAccuracy) Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_COARSE)
-                .setMaxUpdateAgeMillis(if (highAccuracy) 0L else 30_000L)
+                .setMaxUpdateAgeMillis(if (highAccuracy) 0L else 20_000L)
                 .setDurationMillis(timeoutMs)
                 .build()
 
@@ -615,23 +812,31 @@ class LocationStateRefresher @Inject constructor(
         internal fun selectBestLastKnown(
             candidates: List<GeoSample>,
             nowMs: Long,
-            maxAgeMs: Long = MAX_LAST_KNOWN_AGE_MS
+            maxAgeMs: Long = MAX_LAST_KNOWN_AGE_MS,
+            nowElapsedMs: Long? = null
         ): GeoSample? {
             val fresh = candidates.filter { sample ->
-                sample.accuracyMeters > 0f && (nowMs - sample.timestampMs) in 0L..maxAgeMs
+                val age = computeAgeMs(sample, nowMs, nowElapsedMs)
+                sample.accuracyMeters > 0f && age in 0L..maxAgeMs
             }
             if (fresh.isEmpty()) return null
             return fresh.minByOrNull { sample ->
-                val ageSeconds = ((nowMs - sample.timestampMs).coerceAtLeast(0L)) / 1000f
-                sample.accuracyMeters + ageSeconds * 0.25f
+                val ageSeconds = computeAgeMs(sample, nowMs, nowElapsedMs).coerceAtLeast(0L) / 1000f
+                sample.accuracyMeters + ageSeconds * 0.35f
             }
         }
 
         /**
-         * Inverse-variance weighted centroid (`w = 1 / acc^2`). Drops noisy outliers (> 45m)
-         * and spatial multipath spikes far from the median sample when cleaner fixes exist.
+         * Inverse-variance + mild time-decay weighted centroid (`w = exp(-age/tau) / acc^2`).
+         * Drops noisy outliers (> 45m) and spatial multipath spikes far from the median sample
+         * when cleaner fixes exist, and reports a realistic weighted uncertainty rather than
+         * blindly claiming the best historical accuracy.
          */
-        internal fun computeWeightedCentroid(samples: List<GeoSample>): GeoSample? {
+        internal fun computeWeightedCentroid(
+            samples: List<GeoSample>,
+            nowMs: Long? = null,
+            nowElapsedMs: Long? = null
+        ): GeoSample? {
             if (samples.isEmpty()) return null
             if (samples.size == 1) return samples.first()
 
@@ -657,27 +862,36 @@ class LocationStateRefresher @Inject constructor(
                 qualityFiltered
             }
 
+            val refWallMs = nowMs ?: usable.maxOf { it.timestampMs }
             var weightSum = 0.0
             var latSum = 0.0
             var lngSum = 0.0
-            var bestAcc = Float.MAX_VALUE
+            var weightedAccSum = 0.0
             var latestTime = 0L
+            var latestElapsed: Long? = null
 
             for (s in usable) {
                 val acc = s.accuracyMeters.coerceAtLeast(1f).toDouble()
-                val w = 1.0 / (acc * acc)
+                val ageSec = (computeAgeMs(s, refWallMs, nowElapsedMs).coerceAtLeast(0L)) / 1000.0
+                val decay = kotlin.math.exp(-ageSec / TIME_DECAY_TAU_SECONDS)
+                val w = decay / (acc * acc)
                 weightSum += w
                 latSum += s.latitude * w
                 lngSum += s.longitude * w
-                if (s.accuracyMeters < bestAcc) bestAcc = s.accuracyMeters
+                weightedAccSum += acc * w
                 if (s.timestampMs > latestTime) latestTime = s.timestampMs
+                if (s.elapsedRealtimeMs != null && (latestElapsed == null || s.elapsedRealtimeMs > latestElapsed!!)) {
+                    latestElapsed = s.elapsedRealtimeMs
+                }
             }
 
+            val effectiveAcc = (weightedAccSum / weightSum).toFloat()
             return GeoSample(
                 latitude = latSum / weightSum,
                 longitude = lngSum / weightSum,
-                accuracyMeters = bestAcc,
-                timestampMs = latestTime
+                accuracyMeters = effectiveAcc,
+                timestampMs = latestTime,
+                elapsedRealtimeMs = latestElapsed
             )
         }
 
@@ -709,6 +923,20 @@ class LocationStateRefresher @Inject constructor(
          */
         internal fun isAcceptableForDeactivation(ageMs: Long, accuracyMeters: Float): Boolean =
             ageMs in 0L..MAX_DEACTIVATION_AGE_MS && accuracyMeters in 0.1f..MAX_DEACTIVATION_ACCURACY_METERS
+
+        /**
+         * Even if accuracy is weaker than 35m (e.g. ±45m on a moving bus), a user whose distance
+         * minus full uncertainty exceeds the radius + buffer is mathematically guaranteed outside.
+         */
+        internal fun isGuaranteedFarOutside(
+            ageMs: Long,
+            distanceMeters: Float,
+            radiusMeters: Int,
+            accuracyMeters: Float
+        ): Boolean =
+            ageMs in 0L..MAX_DEACTIVATION_AGE_MS &&
+                accuracyMeters > 0.1f &&
+                (distanceMeters - accuracyMeters) > (radiusMeters + 15f)
 
         internal fun accuracyQualityLabel(accuracyMeters: Float): String = when {
             accuracyMeters <= 10f -> "±${accuracyMeters.toInt()}m · High"

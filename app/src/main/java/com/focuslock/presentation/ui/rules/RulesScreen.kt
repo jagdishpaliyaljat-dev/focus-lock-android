@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Wifi
@@ -33,7 +34,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.data.local.entities.PendingRuleChangeEntity
 import com.focuslock.domain.model.Rule
@@ -76,8 +82,46 @@ fun RulesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var pendingDelete by remember { mutableStateOf<Rule?>(null) }
     var filter by remember { mutableStateOf(RuleFilter.ALL) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                nowMs = System.currentTimeMillis()
+                viewModel.refreshLocation(force = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(state.lastFixUpdatedWallMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(5_000L)
+        }
+    }
+
+    val hasLocationRules = state.rules.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+    val gpsStatusText = when {
+        !state.gpsEnabled -> "Device Location (GPS) is OFF"
+        state.isRefreshingLocation && state.lastFixAccuracyMeters != null ->
+            "Refining GPS… ±${state.lastFixAccuracyMeters!!.toInt()}m"
+        state.isRefreshingLocation -> "Refining live GPS fix…"
+        state.lastFixAccuracyMeters != null && state.lastFixUpdatedWallMs > 0L -> {
+            val ageSec = ((nowMs - state.lastFixUpdatedWallMs).coerceAtLeast(0L) / 1000L)
+            val ageLabel = when {
+                ageSec < 5L -> "just now"
+                ageSec < 60L -> "${ageSec}s ago"
+                else -> "${ageSec / 60L}m ago"
+            }
+            "GPS ±${state.lastFixAccuracyMeters!!.toInt()}m · $ageLabel"
+        }
+        else -> "Waiting for GPS fix"
+    }
 
     val filteredRules = remember(state.rules, state.locationActiveIds, filter) {
         when (filter) {
@@ -106,16 +150,39 @@ fun RulesScreen(
                     title = "Rules",
                     subtitle = "Places and schedules that quiet distractions.",
                     trailing = {
-                        CircleIconButton(
-                            icon = Icons.Rounded.Add,
-                            contentDescription = "New rule",
-                            onClick = onAddRule,
-                            container = P.ink,
-                            content = P.canvas,
-                            border = false
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (hasLocationRules) {
+                                CircleIconButton(
+                                    icon = Icons.Rounded.MyLocation,
+                                    contentDescription = "Refresh GPS",
+                                    onClick = { viewModel.refreshLocation(force = true) },
+                                    container = if (state.isRefreshingLocation) P.accentSoft else P.surface,
+                                    content = if (state.isRefreshingLocation) P.accentDeep else P.ink
+                                )
+                            }
+                            CircleIconButton(
+                                icon = Icons.Rounded.Add,
+                                contentDescription = "New rule",
+                                onClick = onAddRule,
+                                container = P.ink,
+                                content = P.canvas,
+                                border = false
+                            )
+                        }
                     }
                 )
+                if (hasLocationRules) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = gpsStatusText,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = when {
+                            !state.gpsEnabled -> P.danger
+                            state.lastFixAccuracyMeters != null && state.lastFixAccuracyMeters!! <= 10f -> P.accentDeep
+                            else -> P.muted
+                        }
+                    )
+                }
                 if (message != null) {
                     Spacer(Modifier.height(12.dp))
                     Notice(text = message!!, tone = NoticeTone.Warm)
