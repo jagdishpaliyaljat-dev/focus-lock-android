@@ -35,9 +35,12 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E "Alias name:|Valid from:|SHA256:"
+            KEYSTORE_PATH="$RUNNER_TEMP/ci-debug.keystore"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            echo "DEBUG_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            EXPECTED_SHA256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey | awk -F'SHA256:' '/SHA256:/{gsub(/[ :]/,"",$2); print tolower($2); exit}')"
+            echo "EXPECTED_APK_CERT_SHA256=$EXPECTED_SHA256" >> "$GITHUB_ENV"
+            echo "Restored persistent debug keystore (SHA-256: $EXPECTED_SHA256)"
           else
             echo "WARNING: DEBUG_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore"
           fi
@@ -47,6 +50,16 @@ jobs:
 
       - name: Copy APK
         run: cp app/build/outputs/apk/debug/app-debug.apk FocusLock-debug.apk
+
+      - name: Verify APK signing certificate
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)"
+          ACTUAL_SHA256="$("$APKSIGNER" verify --print-certs FocusLock-debug.apk | awk -F'SHA-256 digest:' '/SHA-256 digest:/{gsub(/[ :]/,"",$2); print tolower($2); exit}')"
+          echo "Actual APK cert SHA-256: $ACTUAL_SHA256"
+          if [ -n "${EXPECTED_APK_CERT_SHA256:-}" ] && [ "$ACTUAL_SHA256" != "$EXPECTED_APK_CERT_SHA256" ]; then
+            echo "FAIL: APK cert ($ACTUAL_SHA256) does not match persistent keystore ($EXPECTED_APK_CERT_SHA256)"
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

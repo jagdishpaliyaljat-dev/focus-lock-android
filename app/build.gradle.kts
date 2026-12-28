@@ -23,6 +23,18 @@ android {
 
     }
 
+    signingConfigs {
+        val ciKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
+        if (!ciKeystorePath.isNullOrBlank() && file(ciKeystorePath).exists()) {
+            getByName("debug") {
+                storeFile = file(ciKeystorePath)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
