@@ -43,7 +43,7 @@ class TrustedTimeManager @Inject constructor(
         val elapsedDelta = nowElapsed - lastElapsed
 
         // If wall clock moved backward or jumped far more than elapsed time, flag tamper.
-        val suspicious = wallDelta < -30_000L || kotlin.math.abs(wallDelta - elapsedDelta) > 5 * 60_000L
+        val suspicious = isClockManipulated(wallDelta, elapsedDelta)
 
         context.timeDataStore.edit {
             it[KEY_LAST_WALL] = nowWall
@@ -72,5 +72,14 @@ class TrustedTimeManager @Inject constructor(
         val now = Calendar.getInstance()
         val currentMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         return currentMinute in startMinute..endMinute
+    }
+
+    companion object {
+        private const val MAX_ALLOWED_CLOCK_DRIFT_MS = 2 * 60_000L
+
+        internal fun isClockManipulated(wallDeltaMs: Long, elapsedDeltaMs: Long): Boolean {
+            return wallDeltaMs < -30_000L ||
+                kotlin.math.abs(wallDeltaMs - elapsedDeltaMs) > MAX_ALLOWED_CLOCK_DRIFT_MS
+        }
     }
 }

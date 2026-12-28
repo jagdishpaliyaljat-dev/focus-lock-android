@@ -11,7 +11,9 @@ import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.BlockLog
 import com.focuslock.domain.model.BlockType
 import com.focuslock.presentation.ui.lockscreen.MindfulPauseActivity
+import com.focuslock.service.blocking.AppLaunchTracker
 import com.focuslock.service.blocking.BlockingStateStore
+import com.focuslock.service.blocking.BrowserUrlBlocker
 import com.focuslock.service.blocking.MindfulPauseManager
 import com.focuslock.service.blocking.ShortFormBlocker
 import com.focuslock.service.blocking.UsageLimitChecker
@@ -35,6 +37,7 @@ class BlockingAccessibilityService : AccessibilityService() {
     @Inject lateinit var locationStateRefresher: LocationStateRefresher
     @Inject lateinit var usageLimitChecker: UsageLimitChecker
     @Inject lateinit var mindfulPauseManager: MindfulPauseManager
+    @Inject lateinit var appLaunchTracker: AppLaunchTracker
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Timber.e(throwable, "Uncaught coroutine error in BlockingAccessibilityService")
@@ -46,6 +49,8 @@ class BlockingAccessibilityService : AccessibilityService() {
     @Volatile private var lastStateRefreshAt: Long = 0L
     @Volatile private var lastContentInspectAt: Long = 0L
     @Volatile private var lastShortFormBounceAt: Long = 0L
+    @Volatile private var lastUrlBounceAt: Long = 0L
+    @Volatile private var lastSplitBounceAt: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -55,8 +60,9 @@ class BlockingAccessibilityService : AccessibilityService() {
                         AccessibilityEvent.TYPE_WINDOWS_CHANGED or
                         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                 feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-                // Removed FLAG_INCLUDE_NOT_IMPORTANT_VIEWS to drastically cut CPU/battery overhead.
-                flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                // FLAG_RETRIEVE_INTERACTIVE_WINDOWS lets us detect split-screen / pop-up / PiP bypasses.
+                flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                        AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                 notificationTimeout = 150
                 // CRITICAL: null = receive events from every app. An empty packageNames
                 // array filters out all packages, so the service would never see app launches.
@@ -88,26 +94,40 @@ class BlockingAccessibilityService : AccessibilityService() {
                 eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val now = SystemClock.elapsedRealtime()
         val prefs = blockingStateStore.focusModePrefs
+        val studyOrFocusActive = blockingStateStore.isStudyOrFocusActive()
+        val shortFormEnforced = blockingStateStore.isShortFormShieldEnforced()
 
         // Fast-path: throttle high-frequency content-changed events and only inspect them
-        // for Settings tamper screens or short-form video apps.
+        // for Settings/OEM tamper screens, short-form video apps, or browsers/WebViews.
         val isSettings = TamperScreenDetector.isSettingsPackage(packageName)
         val isOemSecurity = TamperScreenDetector.isOemSecurityPackage(packageName)
         val isInstaller = TamperScreenDetector.isInstallerPackage(packageName)
-        val isShortFormApp = prefs.shortFormBlockerEnabled && ShortFormBlocker.isSupportedPackage(packageName)
+        val isShortFormApp = shortFormEnforced && ShortFormBlocker.isSupportedPackage(packageName)
+        val isBrowser = BrowserUrlBlocker.isBrowserOrWebViewPackage(packageName)
 
         if (!isWindowTransition) {
-            if (!isSettings && !isOemSecurity && !isInstaller && !isShortFormApp) return
+            if (!isSettings && !isOemSecurity && !isInstaller && !isShortFormApp && !isBrowser) return
             if (now - lastContentInspectAt < CONTENT_INSPECT_THROTTLE_MS) return
             lastContentInspectAt = now
         }
 
         refreshStateIfStale()
 
-        // 1. Uninstall protection: block uninstall/installer flows, except Focus Lock's own
-        //    update dialog. In Settings and OEM security/battery apps block ONLY sensitive
-        //    anti-tamper sub-pages so Wi-Fi, Bluetooth, Hotspot, and Battery settings still work.
         val uninstallProtectionActive = blockingStateStore.isUninstallProtectionActive()
+
+        // 0. Split-screen / Pop-up View / PiP bypass blocker while focus rules/study mode are active.
+        if (studyOrFocusActive && isWindowTransition && now - lastSplitBounceAt >= BLOCK_COOLDOWN_MS) {
+            val blockedMultiWindowPkg = findBlockedMultiWindowPackage()
+            if (blockedMultiWindowPkg != null) {
+                lastSplitBounceAt = now
+                bouncePackage(blockedMultiWindowPkg, BlockType.APP_LAUNCH, "Split-screen / Pop-up blocked")
+                return
+            }
+        }
+
+        // 1. Uninstall protection: block uninstall/installer flows, except Focus Lock's own
+        //    update dialog. In Settings and OEM security/Device Care apps block ONLY sensitive
+        //    anti-tamper sub-pages so Wi-Fi, Bluetooth, Hotspot, and Battery settings still work.
         if (uninstallProtectionActive && isInstaller) {
             val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
             if (TamperScreenDetector.isFocusLockUpdateScreen(event.className?.toString(), texts)) {
@@ -120,7 +140,7 @@ class BlockingAccessibilityService : AccessibilityService() {
         if ((isSettings || isOemSecurity) && uninstallProtectionActive) {
             val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
             if (TamperScreenDetector.isSensitiveSettingsScreen(event.className?.toString(), texts)) {
-                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Settings page")
+                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Settings / Device Care page")
                 return
             }
             if (isWindowTransition && isSettings && blockingStateStore.activeRuleCount.value > 0) {
@@ -129,14 +149,39 @@ class BlockingAccessibilityService : AccessibilityService() {
             return
         }
 
-        // 2. Full app blocking from active focus rules or Quick Focus session.
+        // 1b. Competing VPN / Tor bypass shield.
+        if (prefs.vpnBypassGuardEnabled &&
+            (uninstallProtectionActive || studyOrFocusActive) &&
+            TamperScreenDetector.isCompetingVpnPackage(packageName)
+        ) {
+            bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "VPN bypass app blocked")
+            return
+        }
+
+        // 1c. Play Store / Galaxy Store install lock during study/focus/exam lock.
+        if (prefs.storeLockEnabled &&
+            studyOrFocusActive &&
+            TamperScreenDetector.isStorePackage(packageName)
+        ) {
+            bouncePackage(packageName, BlockType.APP_LAUNCH, "Store install lock active")
+            return
+        }
+
+        // 2. Full app blocking from active focus rules, Quick Focus, Pomodoro Study, or Bedtime Shield.
         if (blockingStateStore.isBlocked(packageName)) {
             val reason = blockingStateStore.reasonFor(packageName) ?: "Focus rule"
             bouncePackage(packageName, BlockType.APP_LAUNCH, reason)
             return
         }
 
-        // 3. Daily usage limit enforcement (uses cached UsageStatsManager lookups).
+        // 3. Daily usage limit & daily app launch count quota enforcement.
+        if (isWindowTransition && prefs.dailyLaunchLimits.containsKey(packageName)) {
+            if (appLaunchTracker.recordAndCheckExceeded(packageName, prefs.dailyLaunchLimits)) {
+                bouncePackage(packageName, BlockType.DAILY_LIMIT_REACHED, "Daily open limit reached")
+                return
+            }
+        }
+
         if (prefs.dailyLimits.containsKey(packageName)) {
             if (usageLimitChecker.isLimitExceeded(packageName, prefs.dailyLimits)) {
                 bouncePackage(packageName, BlockType.DAILY_LIMIT_REACHED, "Daily time limit reached")
@@ -151,10 +196,40 @@ class BlockingAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 5. In-app Shorts / Reels / Explore blocker (keeps DMs, calls, lectures usable).
+        // 4. Browser address-bar & in-app WebView URL blocker (beats Private DNS / DoH bypasses).
+        if (isBrowser && now - lastUrlBounceAt >= SHORT_FORM_COOLDOWN_MS) {
+            val urls = collectUrlBarTexts(maxNodes = MAX_URL_NODES)
+            if (urls.isNotEmpty()) {
+                val activeRules = blockingStateStore.snapshotRules().filter { it.isEnabled }
+                val blockedDomains = activeRules.flatMapTo(mutableSetOf()) { it.blockedDomains }
+                val blockedKeywords = activeRules.flatMapTo(mutableSetOf()) { it.blockedKeywords }
+                val reason = BrowserUrlBlocker.detectBlockedUrl(
+                    candidateTexts = urls,
+                    blockedDomains = blockedDomains,
+                    blockedKeywords = blockedKeywords,
+                    allowlistMode = prefs.websiteAllowlistEnabled,
+                    allowedDomains = prefs.allowedWebsites,
+                    blockBypassPages = uninstallProtectionActive || prefs.vpnBypassGuardEnabled
+                )
+                if (reason != null) {
+                    lastUrlBounceAt = now
+                    Timber.i("Blocked browser URL: $reason ($packageName)")
+                    logEvent(BlockType.WEBSITE_ACCESS, packageName)
+                    runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                    return
+                }
+            }
+        }
+
+        // 5. In-app Shorts / Reels / Explore / Study-Only feed blocker.
         if (isShortFormApp && now - lastShortFormBounceAt >= SHORT_FORM_COOLDOWN_MS) {
             val viewIds = collectViewIds(maxNodes = MAX_SHORT_FORM_NODES)
-            val matched = ShortFormBlocker.detect(packageName, viewIds, event.className?.toString())
+            val matched = ShortFormBlocker.detect(
+                packageName = packageName,
+                viewIds = viewIds,
+                className = event.className?.toString(),
+                youtubeStudyOnly = prefs.youtubeStudyOnlyEnabled
+            )
             if (matched != null) {
                 lastShortFormBounceAt = now
                 Timber.i("Blocked short-form feed: $matched ($packageName)")
@@ -303,11 +378,71 @@ class BlockingAccessibilityService : AccessibilityService() {
                 packageName.startsWith("com.android.inputmethod")
     }
 
+    private fun findBlockedMultiWindowPackage(): String? {
+        val visibleWindows = runCatching { windows }.getOrNull() ?: return null
+        val appWindows = visibleWindows.filter {
+            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+        }
+        // Only inspect when 2+ application windows exist simultaneously (split-screen, pop-up view, PiP).
+        if (appWindows.size < 2) return null
+        for (window in appWindows) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val pkg = root.packageName?.toString()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+            if (pkg.isNullOrBlank() || pkg == this.packageName || isIgnoredPackage(pkg)) continue
+            if (blockingStateStore.isBlocked(pkg)) {
+                return pkg
+            }
+        }
+        return null
+    }
+
+    private fun collectUrlBarTexts(maxNodes: Int): List<String> {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
+        val result = ArrayList<String>(6)
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(root)
+        var visited = 0
+        try {
+            while (stack.isNotEmpty() && visited < maxNodes) {
+                val node = stack.removeLast()
+                visited++
+                if (BrowserUrlBlocker.isUrlBarViewId(node.viewIdResourceName)) {
+                    node.text?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
+                }
+                for (i in 0 until node.childCount) {
+                    node.getChild(i)?.let(stack::add)
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && node !== root) {
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+            }
+        } catch (_: Throwable) {
+            // Window may vanish mid-traversal.
+        } finally {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                while (stack.isNotEmpty()) {
+                    val leftover = stack.removeLast()
+                    if (leftover !== root) {
+                        @Suppress("DEPRECATION")
+                        runCatching { leftover.recycle() }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     companion object {
         private const val BLOCK_COOLDOWN_MS = 1_500L
         private const val CONTENT_INSPECT_THROTTLE_MS = 400L
         private const val SHORT_FORM_COOLDOWN_MS = 1_200L
         private const val MAX_SETTINGS_NODES = 80
         private const val MAX_SHORT_FORM_NODES = 120
+        private const val MAX_URL_NODES = 100
     }
 }

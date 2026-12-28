@@ -7,10 +7,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.focuslock.service.blocking.BrowserUrlBlocker
+import com.focuslock.service.study.PomodoroPhase
+import com.focuslock.service.study.PomodoroState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
@@ -35,8 +39,62 @@ private val KEY_NOTIFICATION_SHIELD = booleanPreferencesKey("notification_shield
 private val KEY_MINDFUL_PAUSE_ENABLED = booleanPreferencesKey("mindful_pause_enabled")
 private val KEY_MINDFUL_PAUSE_SECONDS = intPreferencesKey("mindful_pause_seconds")
 private val KEY_DAILY_LIMITS_JSON = stringPreferencesKey("daily_limits_json")
+private val KEY_DAILY_LAUNCH_LIMITS_JSON = stringPreferencesKey("daily_launch_limits_json")
 private val KEY_QUICK_FOCUS_UNTIL_ELAPSED = longPreferencesKey("quick_focus_until_elapsed")
 private val KEY_QUICK_FOCUS_MINUTES = intPreferencesKey("quick_focus_minutes")
+
+private val KEY_YOUTUBE_STUDY_ONLY = booleanPreferencesKey("youtube_study_only_enabled")
+private val KEY_STORE_LOCK_ENABLED = booleanPreferencesKey("store_lock_enabled")
+private val KEY_VPN_BYPASS_GUARD_ENABLED = booleanPreferencesKey("vpn_bypass_guard_enabled")
+private val KEY_AUTO_DND_ENABLED = booleanPreferencesKey("auto_dnd_enabled")
+private val KEY_WEBSITE_ALLOWLIST_ENABLED = booleanPreferencesKey("website_allowlist_enabled")
+private val KEY_ALLOWED_WEBSITES_JSON = stringPreferencesKey("allowed_websites_json")
+private val KEY_BEDTIME_SHIELD_ENABLED = booleanPreferencesKey("bedtime_shield_enabled")
+private val KEY_BEDTIME_START_MIN = intPreferencesKey("bedtime_start_minute")
+private val KEY_BEDTIME_END_MIN = intPreferencesKey("bedtime_end_minute")
+private val KEY_EXAM_LOCK_UNTIL_EPOCH = longPreferencesKey("exam_lock_until_epoch_ms")
+private val KEY_POMODORO_STATE_JSON = stringPreferencesKey("pomodoro_state_json")
+private val KEY_STUDY_SESSIONS_JSON = stringPreferencesKey("study_sessions_json")
+
+@Serializable
+data class StudySessionRecord(
+    val subject: String,
+    val minutes: Int,
+    val endedAtEpochMs: Long
+)
+
+@Serializable
+private data class StoredPomodoroState(
+    val phase: String = PomodoroPhase.IDLE.name,
+    val subject: String = "Physics",
+    val studyMinutes: Int = 50,
+    val breakMinutes: Int = 10,
+    val phaseEndsAtEpochMs: Long = 0L,
+    val completedCycles: Int = 0,
+    val autoLoop: Boolean = true
+) {
+    fun toDomain(): PomodoroState = PomodoroState(
+        phase = runCatching { PomodoroPhase.valueOf(phase) }.getOrDefault(PomodoroPhase.IDLE),
+        subject = subject,
+        studyMinutes = studyMinutes.coerceIn(5, 180),
+        breakMinutes = breakMinutes.coerceIn(2, 30),
+        phaseEndsAtEpochMs = phaseEndsAtEpochMs,
+        completedCycles = completedCycles.coerceAtLeast(0),
+        autoLoop = autoLoop
+    )
+
+    companion object {
+        fun fromDomain(state: PomodoroState): StoredPomodoroState = StoredPomodoroState(
+            phase = state.phase.name,
+            subject = state.subject,
+            studyMinutes = state.studyMinutes,
+            breakMinutes = state.breakMinutes,
+            phaseEndsAtEpochMs = state.phaseEndsAtEpochMs,
+            completedCycles = state.completedCycles,
+            autoLoop = state.autoLoop
+        )
+    }
+}
 
 data class FocusModePrefs(
     val shortFormBlockerEnabled: Boolean = true,
@@ -44,8 +102,20 @@ data class FocusModePrefs(
     val mindfulPauseEnabled: Boolean = true,
     val mindfulPauseSeconds: Int = 10,
     val dailyLimits: Map<String, Int> = emptyMap(),
+    val dailyLaunchLimits: Map<String, Int> = emptyMap(),
     val quickFocusUntilElapsed: Long = 0L,
-    val quickFocusMinutes: Int = 25
+    val quickFocusMinutes: Int = 25,
+    val youtubeStudyOnlyEnabled: Boolean = false,
+    val storeLockEnabled: Boolean = true,
+    val vpnBypassGuardEnabled: Boolean = true,
+    val autoDndEnabled: Boolean = false,
+    val websiteAllowlistEnabled: Boolean = false,
+    val allowedWebsites: Set<String> = BrowserUrlBlocker.DEFAULT_STUDY_ALLOWLIST,
+    val bedtimeShieldEnabled: Boolean = false,
+    val bedtimeStartMinute: Int = SecurityStateStore.DEFAULT_BEDTIME_START_MIN,
+    val bedtimeEndMinute: Int = SecurityStateStore.DEFAULT_BEDTIME_END_MIN,
+    val examLockUntilEpochMs: Long = 0L,
+    val pomodoroState: PomodoroState = PomodoroState()
 ) {
     fun isQuickFocusActive(nowElapsed: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         val remaining = quickFocusUntilElapsed - nowElapsed
@@ -57,6 +127,22 @@ data class FocusModePrefs(
         if (remaining == 0L || remaining > SecurityStateStore.MAX_QUICK_FOCUS_MS) return 0
         return ((remaining + 59_999L) / 60_000L).toInt()
     }
+
+    fun isExamLockActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        PolicyGuard.isExamLockActive(examLockUntilEpochMs, nowEpochMs)
+
+    fun isBedtimeActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        if (!bedtimeShieldEnabled) return false
+        val cal = Calendar.getInstance().apply { timeInMillis = nowEpochMs }
+        val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return PolicyGuard.isBedtimeActive(minute, bedtimeStartMinute, bedtimeEndMinute)
+    }
+
+    fun isPomodoroStudyActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        pomodoroState.phase == PomodoroPhase.STUDY && nowEpochMs < pomodoroState.phaseEndsAtEpochMs
+
+    fun isPomodoroBreakActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        pomodoroState.phase == PomodoroPhase.BREAK && nowEpochMs < pomodoroState.phaseEndsAtEpochMs
 }
 
 data class UninstallProtectionState(
@@ -147,15 +233,56 @@ class SecurityStateStore @Inject constructor(
         } else {
             runCatching { json.decodeFromString<Map<String, Int>>(rawLimits) }.getOrDefault(emptyMap())
         }
+        val rawLaunchLimits = prefs[KEY_DAILY_LAUNCH_LIMITS_JSON]
+        val launchLimits = if (rawLaunchLimits.isNullOrBlank()) {
+            emptyMap()
+        } else {
+            runCatching { json.decodeFromString<Map<String, Int>>(rawLaunchLimits) }.getOrDefault(emptyMap())
+        }
+        val rawAllowlist = prefs[KEY_ALLOWED_WEBSITES_JSON]
+        val allowlist = if (rawAllowlist.isNullOrBlank()) {
+            BrowserUrlBlocker.DEFAULT_STUDY_ALLOWLIST
+        } else {
+            runCatching { json.decodeFromString<Set<String>>(rawAllowlist) }
+                .getOrDefault(BrowserUrlBlocker.DEFAULT_STUDY_ALLOWLIST)
+        }
+        val rawPomo = prefs[KEY_POMODORO_STATE_JSON]
+        val pomoState = if (rawPomo.isNullOrBlank()) {
+            PomodoroState()
+        } else {
+            runCatching { json.decodeFromString<StoredPomodoroState>(rawPomo).toDomain() }
+                .getOrDefault(PomodoroState())
+        }
         FocusModePrefs(
             shortFormBlockerEnabled = prefs[KEY_SHORT_FORM_BLOCKER] ?: true,
             notificationShieldEnabled = prefs[KEY_NOTIFICATION_SHIELD] ?: true,
             mindfulPauseEnabled = prefs[KEY_MINDFUL_PAUSE_ENABLED] ?: true,
             mindfulPauseSeconds = (prefs[KEY_MINDFUL_PAUSE_SECONDS] ?: 10).coerceIn(5, 30),
             dailyLimits = limits,
+            dailyLaunchLimits = launchLimits,
             quickFocusUntilElapsed = prefs[KEY_QUICK_FOCUS_UNTIL_ELAPSED] ?: 0L,
-            quickFocusMinutes = (prefs[KEY_QUICK_FOCUS_MINUTES] ?: 25).coerceIn(5, 180)
+            quickFocusMinutes = (prefs[KEY_QUICK_FOCUS_MINUTES] ?: 25).coerceIn(5, 180),
+            youtubeStudyOnlyEnabled = prefs[KEY_YOUTUBE_STUDY_ONLY] ?: false,
+            storeLockEnabled = prefs[KEY_STORE_LOCK_ENABLED] ?: true,
+            vpnBypassGuardEnabled = prefs[KEY_VPN_BYPASS_GUARD_ENABLED] ?: true,
+            autoDndEnabled = prefs[KEY_AUTO_DND_ENABLED] ?: false,
+            websiteAllowlistEnabled = prefs[KEY_WEBSITE_ALLOWLIST_ENABLED] ?: false,
+            allowedWebsites = allowlist,
+            bedtimeShieldEnabled = prefs[KEY_BEDTIME_SHIELD_ENABLED] ?: false,
+            bedtimeStartMinute = (prefs[KEY_BEDTIME_START_MIN] ?: DEFAULT_BEDTIME_START_MIN).coerceIn(0, 1439),
+            bedtimeEndMinute = (prefs[KEY_BEDTIME_END_MIN] ?: DEFAULT_BEDTIME_END_MIN).coerceIn(0, 1439),
+            examLockUntilEpochMs = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L,
+            pomodoroState = pomoState
         )
+    }
+
+    val studySessionsFlow: Flow<List<StudySessionRecord>> = context.securityDataStore.data.map { prefs ->
+        val raw = prefs[KEY_STUDY_SESSIONS_JSON]
+        if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { json.decodeFromString<List<StudySessionRecord>>(raw) }.getOrDefault(emptyList())
+        }
     }
 
     suspend fun setShortFormBlockerEnabled(enabled: Boolean) {
@@ -170,6 +297,91 @@ class SecurityStateStore @Inject constructor(
         context.securityDataStore.edit { it[KEY_MINDFUL_PAUSE_ENABLED] = enabled }
     }
 
+    suspend fun setYoutubeStudyOnlyEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[KEY_YOUTUBE_STUDY_ONLY] = enabled }
+    }
+
+    suspend fun setStoreLockEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[KEY_STORE_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setVpnBypassGuardEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[KEY_VPN_BYPASS_GUARD_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoDndEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[KEY_AUTO_DND_ENABLED] = enabled }
+    }
+
+    suspend fun setWebsiteAllowlistEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[KEY_WEBSITE_ALLOWLIST_ENABLED] = enabled }
+    }
+
+    suspend fun setAllowedWebsites(domains: Collection<String>) {
+        val normalized = domains.map {
+            it.trim().lowercase()
+                .removePrefix("http://")
+                .removePrefix("https://")
+                .substringBefore("/")
+                .removePrefix("www.")
+                .removeSuffix(".")
+        }.filter { it.isNotBlank() && it.contains(".") }.toSet()
+        context.securityDataStore.edit {
+            it[KEY_ALLOWED_WEBSITES_JSON] = json.encodeToString(normalized)
+        }
+    }
+
+    suspend fun setBedtimeShield(enabled: Boolean, startMinute: Int, endMinute: Int) {
+        context.securityDataStore.edit {
+            it[KEY_BEDTIME_SHIELD_ENABLED] = enabled
+            it[KEY_BEDTIME_START_MIN] = startMinute.coerceIn(0, 1439)
+            it[KEY_BEDTIME_END_MIN] = endMinute.coerceIn(0, 1439)
+        }
+    }
+
+    /**
+     * Strictly extendable Hard Exam Lock: if already locked further in the future,
+     * never shortens the lock date.
+     */
+    suspend fun startExamLock(days: Int, nowEpochMs: Long = System.currentTimeMillis()): Long {
+        val safeDays = days.coerceIn(1, 60)
+        val requestedUntil = nowEpochMs + safeDays * 24L * 60 * 60 * 1000
+        var finalUntil = requestedUntil
+        context.securityDataStore.edit { prefs ->
+            val current = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L
+            finalUntil = maxOf(current, requestedUntil)
+            prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] = finalUntil
+            prefs[KEY_UNINSTALL_PROTECTION_ENABLED] = true
+            prefs.remove(KEY_UNINSTALL_UNLOCK_UNTIL_EPOCH)
+        }
+        return finalUntil
+    }
+
+    suspend fun updatePomodoroState(state: PomodoroState) {
+        val dto = StoredPomodoroState.fromDomain(state)
+        context.securityDataStore.edit {
+            it[KEY_POMODORO_STATE_JSON] = json.encodeToString(dto)
+        }
+    }
+
+    suspend fun recordStudySession(
+        subject: String,
+        minutes: Int,
+        endedAtEpochMs: Long = System.currentTimeMillis()
+    ) {
+        val safeMinutes = minutes.coerceIn(1, 360)
+        val safeSubject = subject.trim().ifBlank { "General Study" }
+        context.securityDataStore.edit { prefs ->
+            val current = prefs[KEY_STUDY_SESSIONS_JSON]
+                ?.let { runCatching { json.decodeFromString<List<StudySessionRecord>>(it) }.getOrNull() }
+                ?.toMutableList()
+                ?: mutableListOf()
+            current.add(StudySessionRecord(safeSubject, safeMinutes, endedAtEpochMs))
+            val trimmed = if (current.size > 200) current.takeLast(200) else current
+            prefs[KEY_STUDY_SESSIONS_JSON] = json.encodeToString(trimmed)
+        }
+    }
+
     suspend fun setDailyLimit(packageName: String, minutesPerDay: Int?) {
         context.securityDataStore.edit { prefs ->
             val current = prefs[KEY_DAILY_LIMITS_JSON]
@@ -182,6 +394,21 @@ class SecurityStateStore @Inject constructor(
                 current[packageName] = minutesPerDay.coerceIn(1, 720)
             }
             prefs[KEY_DAILY_LIMITS_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setDailyLaunchLimit(packageName: String, launchesPerDay: Int?) {
+        context.securityDataStore.edit { prefs ->
+            val current = prefs[KEY_DAILY_LAUNCH_LIMITS_JSON]
+                ?.let { runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull() }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            if (launchesPerDay == null || launchesPerDay <= 0) {
+                current.remove(packageName)
+            } else {
+                current[packageName] = launchesPerDay.coerceIn(1, 100)
+            }
+            prefs[KEY_DAILY_LAUNCH_LIMITS_JSON] = json.encodeToString(current)
         }
     }
 
@@ -297,6 +524,8 @@ class SecurityStateStore @Inject constructor(
         const val MAX_QUICK_FOCUS_MS = 180 * 60_000L + 60_000L
         const val DEFAULT_UNINSTALL_START_MIN = 20 * 60 // 20:00
         const val DEFAULT_UNINSTALL_END_MIN = 20 * 60 + 30 // 20:30
+        const val DEFAULT_BEDTIME_START_MIN = 22 * 60 + 30 // 22:30
+        const val DEFAULT_BEDTIME_END_MIN = 6 * 60 + 30 // 06:30
 
         val ORDERED_DAYS: List<Int> = listOf(
             Calendar.MONDAY,

@@ -203,7 +203,15 @@ fun RulesScreen(
                         onSelect = { filter = it }
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.focuslock.presentation.ui.components.FocusChip(
+                        text = "+ Night Sleep Shield",
+                        selected = state.rules.any { it.name == "Night Sleep Shield" },
+                        onClick = viewModel::addNightSleepPreset
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
             }
 
             when {

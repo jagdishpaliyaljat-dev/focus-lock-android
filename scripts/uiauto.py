@@ -74,9 +74,20 @@ def main():
                 )
             print(f"OK: '{label}' at {center}")
             return
+        texts = visible_texts(root)
+        if any("isn't responding" in t.lower() for t in texts):
+            dismiss = find_center(root, "Wait") or find_center(root, "Close app")
+            if dismiss is not None:
+                print(f"Dismissing system ANR dialog at {dismiss}")
+                subprocess.run(
+                    ["adb", "shell", "input", "tap", str(dismiss[0]), str(dismiss[1])],
+                    check=False,
+                )
+                time.sleep(1.5)
+                continue
         if time.time() >= deadline:
             print(f"ERROR: '{label}' not found. Visible text:", file=sys.stderr)
-            for text in visible_texts(root):
+            for text in texts:
                 print(f"  - {text}", file=sys.stderr)
             raise SystemExit(1)
         time.sleep(1)

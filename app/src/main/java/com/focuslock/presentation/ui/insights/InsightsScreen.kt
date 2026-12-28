@@ -84,10 +84,30 @@ fun InsightsScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             BrandMark()
+            val shareContext = androidx.compose.ui.platform.LocalContext.current
             ScreenHeader(
                 eyebrow = "Analytics",
                 title = "Insights",
-                subtitle = "Clear patterns, less guesswork."
+                subtitle = "Clear patterns, less guesswork.",
+                trailing = {
+                    com.focuslock.presentation.ui.components.CompactButton(
+                        text = "Share report",
+                        accent = true,
+                        onClick = {
+                            val report = viewModel.buildWeeklyReport()
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "Focus Lock Weekly Study Report")
+                                putExtra(android.content.Intent.EXTRA_TEXT, report)
+                            }
+                            runCatching {
+                                shareContext.startActivity(
+                                    android.content.Intent.createChooser(sendIntent, "Share Weekly Report")
+                                )
+                            }
+                        }
+                    )
+                }
             )
 
             SegmentedBar(
@@ -103,6 +123,51 @@ fun InsightsScreen(
                 deltaPct = deltaPct,
                 deltaDown = deltaDown
             )
+
+            // 1b. Study sessions by subject (last 7 days)
+            if (uiState.studyBySubject.isNotEmpty()) {
+                FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Eyebrow("Study by subject (7d)")
+                        Text(
+                            text = "${uiState.studyMinutesWeek / 60}h ${uiState.studyMinutesWeek % 60}m",
+                            style = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
+                            color = P.accentDeep
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    val maxMins = uiState.studyBySubject.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+                    uiState.studyBySubject.take(6).forEachIndexed { idx, (subject, mins) ->
+                        if (idx > 0) Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = subject,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = P.inkSoft,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${mins / 60}h ${mins % 60}m",
+                                style = MaterialTheme.typography.bodySmall.tabular().copy(fontWeight = FontWeight.SemiBold),
+                                color = P.ink
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        ProgressTrack(
+                            progress = mins.toFloat() / maxMins.toFloat(),
+                            fillColor = P.accent,
+                            height = 5.dp
+                        )
+                    }
+                }
+            }
 
             // 2. Minimal bar trend chart
             TrendCard(uiState = uiState)

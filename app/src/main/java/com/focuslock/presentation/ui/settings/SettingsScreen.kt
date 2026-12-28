@@ -238,9 +238,114 @@ fun SettingsScreen(
                         )
                     }
                 )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "YouTube Study-Only",
+                    subtitle = "Hide Shorts, Home feed & Comments; keep search/playlists",
+                    icon = Icons.Rounded.PlayArrow,
+                    trailing = {
+                        FocusToggle(
+                            checked = focusPrefs.youtubeStudyOnlyEnabled,
+                            onCheckedChange = viewModel::setYoutubeStudyOnlyEnabled
+                        )
+                    }
+                )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "Store install lock",
+                    subtitle = "Block Play Store & Galaxy Store during study/focus",
+                    icon = Icons.Rounded.Lock,
+                    trailing = {
+                        FocusToggle(
+                            checked = focusPrefs.storeLockEnabled,
+                            onCheckedChange = viewModel::setStoreLockEnabled
+                        )
+                    }
+                )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "VPN & Private DNS shield",
+                    subtitle = "Block competing VPNs, Tor & chrome://flags",
+                    icon = Icons.Rounded.Shield,
+                    trailing = {
+                        FocusToggle(
+                            checked = focusPrefs.vpnBypassGuardEnabled,
+                            onCheckedChange = viewModel::setVpnBypassGuardEnabled
+                        )
+                    }
+                )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "Auto DND Sync",
+                    subtitle = "Priority DND during focus/study (calls & alarms stay ON)",
+                    icon = Icons.Rounded.Notifications,
+                    onClick = { com.focuslock.util.DndHelper.openDndAccessSettings(context) },
+                    trailing = {
+                        FocusToggle(
+                            checked = focusPrefs.autoDndEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !com.focuslock.util.DndHelper.hasDndAccess(context)) {
+                                    com.focuslock.util.DndHelper.openDndAccessSettings(context)
+                                }
+                                viewModel.setAutoDndEnabled(enabled)
+                            }
+                        )
+                    }
+                )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "Bedtime Shield",
+                    subtitle = "Strict lock ${com.focuslock.service.security.SecurityStateStore.formatMinute(focusPrefs.bedtimeStartMinute)}–${com.focuslock.service.security.SecurityStateStore.formatMinute(focusPrefs.bedtimeEndMinute)} every night",
+                    icon = Icons.Rounded.Schedule,
+                    trailing = {
+                        FocusToggle(
+                            checked = focusPrefs.bedtimeShieldEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setBedtimeShield(enabled, focusPrefs.bedtimeStartMinute, focusPrefs.bedtimeEndMinute)
+                            }
+                        )
+                    }
+                )
             }
 
-            // 3. Daily App Limits
+            // 2b. Study Website Allowlist
+            var allowlistInput by remember(focusPrefs.allowedWebsites) {
+                mutableStateOf(focusPrefs.allowedWebsites.sorted().joinToString(", "))
+            }
+            FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Study Website Allowlist", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                        Text(
+                            text = if (focusPrefs.websiteAllowlistEnabled) {
+                                "ON · only listed study domains open"
+                            } else {
+                                "OFF · block everything except study sites when ON"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                    }
+                    FocusToggle(
+                        checked = focusPrefs.websiteAllowlistEnabled,
+                        onCheckedChange = viewModel::setWebsiteAllowlistEnabled
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                FocusTextField(
+                    value = allowlistInput,
+                    onValueChange = { allowlistInput = it },
+                    placeholder = "ncert.nic.in, khanacademy.org, pw.live"
+                )
+                Spacer(Modifier.height(8.dp))
+                CompactButton(
+                    text = "Save allowlist",
+                    accent = true,
+                    onClick = { viewModel.setAllowedWebsites(allowlistInput) }
+                )
+            }
+
+            // 3. Daily App Limits & Launch Quotas
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier
@@ -249,7 +354,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "DAILY APP LIMITS",
+                        text = "DAILY APP LIMITS & OPENS",
                         style = MaterialTheme.typography.labelSmall,
                         color = P.muted,
                         modifier = Modifier.weight(1f)
@@ -262,7 +367,9 @@ fun SettingsScreen(
                 }
                 DailyLimitsCard(
                     dailyLimits = focusPrefs.dailyLimits,
-                    onSetLimit = viewModel::setDailyLimit
+                    onSetLimit = viewModel::setDailyLimit,
+                    dailyLaunchLimits = focusPrefs.dailyLaunchLimits,
+                    onSetLaunchLimit = viewModel::setDailyLaunchLimit
                 )
             }
 
@@ -415,13 +522,113 @@ fun SettingsScreen(
                     )
                 }
 
+                var showCommitmentDialog by remember { mutableStateOf(false) }
+                var commitmentTyped by remember { mutableStateOf("") }
+                var commitmentError by remember { mutableStateOf<String?>(null) }
+
                 UninstallProtectionCard(
                     state = uninstallState,
                     statusMessage = uninstallMessage,
                     onEnable = viewModel::enableUninstallProtection,
                     onUpdateSchedule = viewModel::updateUninstallSchedule,
-                    onRequestMonthlyUnlock = { viewModel.requestMonthlyUninstallUnlock(context) }
+                    onRequestMonthlyUnlock = {
+                        commitmentTyped = ""
+                        commitmentError = null
+                        showCommitmentDialog = true
+                    }
                 )
+
+                if (showCommitmentDialog) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showCommitmentDialog = false },
+                        containerColor = P.surfaceElevated,
+                        title = {
+                            Text("Commitment check", style = MaterialTheme.typography.headlineSmall, color = P.ink)
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Type the exact phrase below (pasting is blocked) to confirm:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = P.muted
+                                )
+                                Text(
+                                    text = com.focuslock.service.security.PolicyGuard.COMMITMENT_PHRASE,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = P.accentDeep
+                                )
+                                FocusTextField(
+                                    value = commitmentTyped,
+                                    onValueChange = { incoming ->
+                                        // Block bulk paste: allow only incremental typing or deletions.
+                                        if (incoming.length - commitmentTyped.length <= 2) {
+                                            commitmentTyped = incoming
+                                            commitmentError = null
+                                        } else {
+                                            commitmentError = "Pasting is disabled. Type it manually."
+                                        }
+                                    },
+                                    placeholder = "Type phrase here…"
+                                )
+                                commitmentError?.let { err ->
+                                    Text(text = err, style = MaterialTheme.typography.bodySmall, color = P.danger)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(
+                                enabled = com.focuslock.service.security.PolicyGuard.isCommitmentMatch(commitmentTyped),
+                                onClick = {
+                                    showCommitmentDialog = false
+                                    viewModel.requestMonthlyUninstallUnlock(context)
+                                }
+                            ) { Text("Confirm", color = P.accent) }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { showCommitmentDialog = false }) {
+                                Text("Stay focused", color = P.muted)
+                            }
+                        }
+                    )
+                }
+
+                // Hard Exam Lock (strictly extendable 7d / 15d / 30d lock)
+                val examLockActive = focusPrefs.isExamLockActive()
+                val examDateLabel = remember(focusPrefs.examLockUntilEpochMs) {
+                    if (focusPrefs.examLockUntilEpochMs > 0L) {
+                        java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH)
+                            .format(java.util.Date(focusPrefs.examLockUntilEpochMs))
+                    } else ""
+                }
+                FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hard Exam Lock", style = MaterialTheme.typography.titleMedium, color = P.ink)
+                            Text(
+                                text = if (examLockActive) {
+                                    "STRICT LOCKED until $examDateLabel (extend only)"
+                                } else {
+                                    "Locks uninstall, unlock window & PIN until target date"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (examLockActive) P.danger else P.muted
+                            )
+                        }
+                        if (examLockActive) {
+                            StatusPill(text = "Locked", active = true)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(7, 15, 30).forEach { days ->
+                            FocusChip(
+                                text = if (examLockActive) "+${days}d" else "${days}d lock",
+                                selected = false,
+                                onClick = { viewModel.startExamLock(days) }
+                            )
+                        }
+                    }
+                }
 
                 var pinInput by remember { mutableStateOf("") }
                 FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {

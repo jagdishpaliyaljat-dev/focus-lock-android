@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.BlockType
+import com.focuslock.service.security.SecurityStateStore
+import com.focuslock.service.security.StudySessionRecord
+import com.focuslock.util.WeeklyReportBuilder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +58,9 @@ data class InsightsUiState(
     val typeBreakdown: List<TypeStat> = emptyList(),
     val hourlyCounts: List<HourStat> = emptyList(),
     val recentBlocks: List<RecentBlockUi> = emptyList(),
+    val studyMinutesWeek: Int = 0,
+    val studyBySubject: List<Pair<String, Int>> = emptyList(),
+    val studySessions: List<StudySessionRecord> = emptyList(),
     val pomodoroRunning: Boolean = false,
     val pomodoroSecondsLeft: Int = 25 * 60,
     val pomodoroMode: String = "Focus"
@@ -62,7 +68,8 @@ data class InsightsUiState(
 
 @HiltViewModel
 class InsightsViewModel @Inject constructor(
-    private val blockLogRepository: BlockLogRepository
+    private val blockLogRepository: BlockLogRepository,
+    securityStateStore: SecurityStateStore
 ) : ViewModel() {
 
     private val pomodoroRunning = MutableStateFlow(false)
@@ -70,6 +77,7 @@ class InsightsViewModel @Inject constructor(
     private val pomodoroMode = MutableStateFlow("Focus")
     private val selectedRangeDays = MutableStateFlow(7)
     private val baseStats = MutableStateFlow(BaseStats())
+    private val studySessions = securityStateStore.studySessionsFlow
 
     private data class BaseStats(
         val blockedToday: Int = 0,
@@ -104,13 +112,21 @@ class InsightsViewModel @Inject constructor(
         val hourly: List<BlockLogRepository.HourlyCount>
     )
 
+    private val metaFlow = combine(
+        combine(pomodoroRunning, pomodoroSecondsLeft, pomodoroMode) { r, s, m -> Triple(r, s, m) },
+        selectedRangeDays,
+        studySessions
+    ) { pomo, selectedRange, sessions ->
+        Triple(pomo, selectedRange, sessions)
+    }
+
     val uiState: StateFlow<InsightsUiState> = combine(
         baseStats,
         rangeData,
         recentBlocks,
-        combine(pomodoroRunning, pomodoroSecondsLeft, pomodoroMode) { r, s, m -> Triple(r, s, m) },
-        selectedRangeDays
-    ) { base, range, recent, pomodoro, selectedRange ->
+        metaFlow
+    ) { base, range, recent, meta ->
+        val (pomodoro, selectedRange, sessions) = meta
         val (running, secondsLeft, mode) = pomodoro
 
         val dayFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -132,6 +148,14 @@ class InsightsViewModel @Inject constructor(
         val bestDay = chartData.maxByOrNull { it.second }
         val topApp = range.apps.firstOrNull()?.label?.let { prettyPackage(it) } ?: "—"
         val peakHour = range.hourly.maxByOrNull { it.count }
+        val sevenDaysAgo = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+        val recentStudy = sessions.filter { it.endedAtEpochMs >= sevenDaysAgo }
+        val bySubject = recentStudy
+            .groupBy { it.subject.ifBlank { "General Study" } }
+            .mapValues { (_, list) -> list.sumOf { it.minutes } }
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
 
         InsightsUiState(
             isLoading = false,
@@ -174,6 +198,9 @@ class InsightsViewModel @Inject constructor(
                     timestamp = log.timestamp
                 )
             },
+            studyMinutesWeek = recentStudy.sumOf { it.minutes },
+            studyBySubject = bySubject,
+            studySessions = sessions,
             pomodoroRunning = running,
             pomodoroSecondsLeft = secondsLeft,
             pomodoroMode = mode
@@ -190,6 +217,15 @@ class InsightsViewModel @Inject constructor(
     }
 
     fun refresh() = refreshBaseStats()
+
+    fun buildWeeklyReport(): String {
+        val state = uiState.value
+        return WeeklyReportBuilder.buildReport(
+            streakDays = state.streakDays,
+            blockedThisWeek = state.blockedThisWeek,
+            studySessions = state.studySessions
+        )
+    }
 
     private fun refreshBaseStats() {
         viewModelScope.launch {

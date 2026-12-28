@@ -113,6 +113,11 @@ class RuleEditorViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(blockedApps = apps.distinct())
     }
 
+    fun addAppCategory(packages: Set<String>) {
+        val merged = (_uiState.value.blockedApps + packages).distinct()
+        _uiState.value = _uiState.value.copy(blockedApps = merged)
+    }
+
     fun setLocation(lat: Double, lng: Double, radiusMeters: Int) {
         _uiState.value = _uiState.value.copy(
             latitude = lat.toString(),

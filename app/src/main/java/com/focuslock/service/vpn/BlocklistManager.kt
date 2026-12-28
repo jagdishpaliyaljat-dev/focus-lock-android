@@ -14,9 +14,20 @@ class BlocklistManager @Inject constructor(
     @Volatile private var adultDomains: Set<String> = emptySet()
     @Volatile private var customDomains: Set<String> = emptySet()
     @Volatile private var customKeywords: Set<String> = emptySet()
+    @Volatile private var websiteAllowlistEnabled: Boolean = false
+    @Volatile private var allowedWebsites: Set<String> = emptySet()
 
     private val defaultKeywords = setOf(
         "porn", "xxx", "sex", "nsfw", "hentai", "camgirl", "escort", "xvideos", "xnxx"
+    )
+
+    private val essentialInfraDomains = setOf(
+        "connectivitycheck.gstatic.com",
+        "connectivitycheck.android.com",
+        "clients3.google.com",
+        "mtalk.google.com",
+        "time.android.com",
+        "pool.ntp.org"
     )
 
     fun loadAdultBlocklist() {
@@ -35,6 +46,11 @@ class BlocklistManager @Inject constructor(
         customKeywords = keywords.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
     }
 
+    fun updateWebsiteAllowlist(enabled: Boolean, allowedDomains: Set<String>) {
+        websiteAllowlistEnabled = enabled
+        allowedWebsites = allowedDomains.map { normalize(it) }.filter { it.isNotBlank() }.toSet()
+    }
+
     fun isBlocked(host: String, adultShieldEnabled: Boolean): BlockReason? {
         val h = normalize(host)
         if (h.isBlank()) return null
@@ -48,6 +64,13 @@ class BlocklistManager @Inject constructor(
             // Use label/token boundary matching for default keywords to avoid false positives
             // such as sussex.ac.uk or middlesex.edu.
             if (matchesKeywordBoundary(h, defaultKeywords, allowSubstring = false)) return BlockReason.ADULT_KEYWORD
+        }
+
+        if (websiteAllowlistEnabled &&
+            !matchesAny(h, essentialInfraDomains) &&
+            !matchesAny(h, allowedWebsites)
+        ) {
+            return BlockReason.WEBSITE_ALLOWLIST
         }
         return null
     }
@@ -87,7 +110,7 @@ class BlocklistManager @Inject constructor(
             .removePrefix("www.")
             .removeSuffix(".")
 
-    enum class BlockReason { CUSTOM_DOMAIN, CUSTOM_KEYWORD, ADULT_DOMAIN, ADULT_KEYWORD }
+    enum class BlockReason { CUSTOM_DOMAIN, CUSTOM_KEYWORD, ADULT_DOMAIN, ADULT_KEYWORD, WEBSITE_ALLOWLIST }
 
     companion object {
         /** Pure helper exposed for unit tests. */

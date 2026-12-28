@@ -586,11 +586,13 @@ fun UninstallProtectionCard(
     }
 }
 
-/** Compact daily cap selector for distracting apps. */
+/** Compact daily time cap and launch-count quota selector for distracting apps. */
 @Composable
 fun DailyLimitsCard(
     dailyLimits: Map<String, Int>,
-    onSetLimit: (packageName: String, minutes: Int?) -> Unit
+    onSetLimit: (packageName: String, minutes: Int?) -> Unit,
+    dailyLaunchLimits: Map<String, Int> = emptyMap(),
+    onSetLaunchLimit: (packageName: String, launches: Int?) -> Unit = { _, _ -> }
 ) {
     val popularApps = listOf(
         "Instagram" to "com.instagram.android",
@@ -602,25 +604,44 @@ fun DailyLimitsCard(
     FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
         popularApps.forEachIndexed { idx, (label, pkg) ->
             val currentCap = dailyLimits[pkg]
+            val currentOpens = dailyLaunchLimits[pkg]
             if (idx > 0) Hairline(modifier = Modifier.padding(vertical = 10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(label, style = MaterialTheme.typography.titleSmall, color = P.ink)
-                    Text(
-                        text = if (currentCap != null) "${currentCap}m / day" else "Unlimited",
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = if (currentCap != null) P.accentDeep else P.mutedLight
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.titleSmall, color = P.ink)
+                        val timeText = if (currentCap != null) "${currentCap}m/day" else "Unlimited"
+                        val openText = if (currentOpens != null) " · ${currentOpens} opens" else ""
+                        Text(
+                            text = "$timeText$openText",
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = if (currentCap != null || currentOpens != null) P.accentDeep else P.mutedLight
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(15, 30, 60).forEach { cap ->
+                            FocusChip(
+                                text = "${cap}m",
+                                selected = currentCap == cap,
+                                onClick = { onSetLimit(pkg, if (currentCap == cap) null else cap) }
+                            )
+                        }
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(15, 30, 60).forEach { cap ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Opens:", style = MaterialTheme.typography.bodySmall, color = P.mutedLight)
+                    listOf(3, 5, 10).forEach { opens ->
                         FocusChip(
-                            text = "${cap}m",
-                            selected = currentCap == cap,
-                            onClick = { onSetLimit(pkg, if (currentCap == cap) null else cap) }
+                            text = "${opens}x",
+                            selected = currentOpens == opens,
+                            onClick = { onSetLaunchLimit(pkg, if (currentOpens == opens) null else opens) }
                         )
                     }
                 }

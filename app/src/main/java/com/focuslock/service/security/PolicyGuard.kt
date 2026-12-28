@@ -116,6 +116,28 @@ object PolicyGuard {
         return nowMs - weakenedAt < weakeningDelayMs()
     }
 
+    const val COMMITMENT_PHRASE = "I choose my long-term goal over temporary distraction"
+
+    fun isCommitmentMatch(typed: String): Boolean =
+        typed.trim().equals(COMMITMENT_PHRASE, ignoreCase = true)
+
+    fun isBedtimeActive(nowMinuteOfDay: Int, startMinute: Int, endMinute: Int): Boolean {
+        val start = startMinute.coerceIn(0, 1439)
+        val end = endMinute.coerceIn(0, 1439)
+        val minute = nowMinuteOfDay.coerceIn(0, 1439)
+        return if (start <= end) {
+            minute in start..end
+        } else {
+            minute >= start || minute <= end
+        }
+    }
+
+    fun isExamLockActive(examLockUntilEpochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val remaining = examLockUntilEpochMs - nowEpochMs
+        // Reject implausible >90-day future timestamps caused by extreme backward clock shifts.
+        return remaining in 1L..(90L * 24 * 60 * 60 * 1000)
+    }
+
     private fun currentMinute(): Int {
         val now = Calendar.getInstance()
         return now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)

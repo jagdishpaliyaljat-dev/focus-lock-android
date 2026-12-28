@@ -25,7 +25,12 @@ import com.focuslock.service.location.GeofenceManager
 import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.location.WifiTriggerMonitor
 import com.focuslock.service.security.PendingRuleChangeManager
+import com.focuslock.service.security.SecurityStateStore
+import com.focuslock.service.study.PomodoroEngine
+import com.focuslock.service.study.PomodoroPhase
+import com.focuslock.util.DndHelper
 import com.focuslock.util.PermissionUtils
+import com.focuslock.widget.FocusWidgetProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -48,6 +54,7 @@ class BlockingForegroundService : Service() {
     @Inject lateinit var locationStateRefresher: LocationStateRefresher
     @Inject lateinit var blockLogRepository: BlockLogRepository
     @Inject lateinit var pendingRuleChangeManager: PendingRuleChangeManager
+    @Inject lateinit var securityStateStore: SecurityStateStore
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Timber.e(throwable, "Uncaught coroutine error in BlockingForegroundService")
@@ -55,6 +62,7 @@ class BlockingForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private var monitorJob: Job? = null
     private var lastTamperNoticeAt = 0L
+    private var lastDndActive: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -124,8 +132,12 @@ class BlockingForegroundService : Service() {
                         }
                     }
 
-                    // Single consolidated state refresh aligned to minute boundaries.
+                    // Advance Pomodoro timer, log finished study sessions, sync DND & home widget.
+                    val pomoActive = runCatching { syncPomodoroAndDnd() }.getOrDefault(false)
+
+                    // Single consolidated state refresh aligned to minute boundaries (or 15s during Pomodoro).
                     runCatching { blockingStateStore.refresh() }
+                    runCatching { FocusWidgetProvider.refreshAll(this@BlockingForegroundService) }
                     runCatching { checkTamper() }
                         .onFailure { Timber.w(it, "Tamper check failed") }
 
@@ -140,12 +152,46 @@ class BlockingForegroundService : Service() {
                             .onFailure { Timber.w(it, "Periodic location refresh failed") }
                     }
 
-                    delay(blockingStateStore.msUntilNextMinuteBoundary())
+                    val nextDelay = if (pomoActive) {
+                        minOf(15_000L, blockingStateStore.msUntilNextMinuteBoundary())
+                    } else {
+                        blockingStateStore.msUntilNextMinuteBoundary()
+                    }
+                    delay(nextDelay)
                 }
             }
         }
 
         return START_STICKY
+    }
+
+    private suspend fun syncPomodoroAndDnd(): Boolean {
+        val prefs = securityStateStore.focusModePrefsFlow.first()
+        val nowEpoch = System.currentTimeMillis()
+        val currentPomo = prefs.pomodoroState
+        val (nextPomo, completedMinutes) = PomodoroEngine.advanceIfDue(currentPomo, nowEpoch)
+        if (nextPomo != currentPomo) {
+            securityStateStore.updatePomodoroState(nextPomo)
+            if (completedMinutes != null && completedMinutes > 0) {
+                securityStateStore.recordStudySession(currentPomo.subject, completedMinutes, nowEpoch)
+            }
+        }
+
+        val shouldEnableDnd = prefs.autoDndEnabled && (
+            nextPomo.phase == PomodoroPhase.STUDY ||
+                prefs.isQuickFocusActive() ||
+                prefs.isBedtimeActive(nowEpoch) ||
+                blockingStateStore.activeRuleCount.value > 0
+            )
+        if (prefs.autoDndEnabled && lastDndActive != shouldEnableDnd) {
+            lastDndActive = shouldEnableDnd
+            DndHelper.setStudyDndActive(this, shouldEnableDnd)
+        } else if (!prefs.autoDndEnabled && lastDndActive == true) {
+            lastDndActive = false
+            DndHelper.setStudyDndActive(this, false)
+        }
+
+        return nextPomo.phase != PomodoroPhase.IDLE
     }
 
     override fun onTimeout(startId: Int) {

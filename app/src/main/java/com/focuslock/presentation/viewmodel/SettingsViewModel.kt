@@ -80,6 +80,89 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setDailyLaunchLimit(packageName: String, launchesPerDay: Int?) {
+        viewModelScope.launch {
+            securityStateStore.setDailyLaunchLimit(packageName, launchesPerDay)
+            _message.value = if (launchesPerDay == null || launchesPerDay <= 0) {
+                "Daily open limit removed."
+            } else {
+                "Daily open limit set to $launchesPerDay opens/day."
+            }
+        }
+    }
+
+    fun setYoutubeStudyOnlyEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setYoutubeStudyOnlyEnabled(enabled)
+            _message.value = if (enabled) "YouTube Study-Only ON (Home feed & Comments hidden)." else "YouTube Study-Only OFF."
+        }
+    }
+
+    fun setStoreLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled && focusModePrefs.value.isExamLockActive()) {
+                _message.value = "Locked during Hard Exam Lock."
+                return@launch
+            }
+            securityStateStore.setStoreLockEnabled(enabled)
+            _message.value = if (enabled) "Play Store / Galaxy Store lock ON." else "Store install lock OFF."
+        }
+    }
+
+    fun setVpnBypassGuardEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled && focusModePrefs.value.isExamLockActive()) {
+                _message.value = "Locked during Hard Exam Lock."
+                return@launch
+            }
+            securityStateStore.setVpnBypassGuardEnabled(enabled)
+            _message.value = if (enabled) "VPN & Private DNS bypass shield ON." else "VPN bypass shield OFF."
+        }
+    }
+
+    fun setAutoDndEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setAutoDndEnabled(enabled)
+            _message.value = if (enabled) "Auto DND synced with Study & Focus sessions." else "Auto DND OFF."
+        }
+    }
+
+    fun setWebsiteAllowlistEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setWebsiteAllowlistEnabled(enabled)
+            _message.value = if (enabled) "Study Website Allowlist ON." else "Study Website Allowlist OFF."
+        }
+    }
+
+    fun setAllowedWebsites(rawCsv: String) {
+        viewModelScope.launch {
+            val domains = rawCsv.split(",", "\n", " ").map { it.trim() }.filter { it.isNotBlank() }
+            securityStateStore.setAllowedWebsites(domains)
+            _message.value = "Allowed study websites updated (${domains.size})."
+        }
+    }
+
+    fun setBedtimeShield(enabled: Boolean, startMinute: Int, endMinute: Int) {
+        viewModelScope.launch {
+            securityStateStore.setBedtimeShield(enabled, startMinute, endMinute)
+            blockingStateStore.refresh()
+            _message.value = if (enabled) {
+                "Bedtime Shield ON (${SecurityStateStore.formatMinute(startMinute)}–${SecurityStateStore.formatMinute(endMinute)})."
+            } else {
+                "Bedtime Shield OFF."
+            }
+        }
+    }
+
+    fun startExamLock(days: Int) {
+        viewModelScope.launch {
+            val until = securityStateStore.startExamLock(days)
+            blockingStateStore.refresh()
+            val label = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date(until))
+            _message.value = "Hard Exam Lock active until $label. Cannot be shortened or uninstalled."
+        }
+    }
+
     fun startQuickFocus(minutes: Int) {
         viewModelScope.launch {
             securityStateStore.startQuickFocus(minutes)
@@ -123,6 +206,12 @@ class SettingsViewModel @Inject constructor(
 
     fun requestMonthlyUninstallUnlock(context: Context) {
         viewModelScope.launch {
+            if (focusModePrefs.value.isExamLockActive()) {
+                val msg = "Blocked by Hard Exam Lock until your exam lock date ends."
+                _uninstallMessage.value = msg
+                _message.value = msg
+                return@launch
+            }
             val msg = when (val result = securityStateStore.grantMonthlyUninstallUnlock()) {
                 SecurityStateStore.UninstallUnlockResult.Granted -> {
                     runCatching {
@@ -172,6 +261,12 @@ class SettingsViewModel @Inject constructor(
 
     fun updateUnlockWindow(startMinute: Int, endMinute: Int) {
         viewModelScope.launch {
+            if (focusModePrefs.value.isExamLockActive()) {
+                val msg = "Unlock window cannot be changed during Hard Exam Lock."
+                _unlockWindowMessage.value = msg
+                _message.value = msg
+                return@launch
+            }
             val current = settingsRepository.getSettingsSync()
             val hasActiveRules = blockingStateStore.snapshotRules().isNotEmpty()
             val allowedNow = PolicyGuard.canModifySettings(current) || !hasActiveRules

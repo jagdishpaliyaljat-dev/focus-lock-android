@@ -179,7 +179,7 @@ class FilteringVpnService : VpnService() {
             }.onFailure { Timber.w(it, "Emergency bypass flow stopped") }
         }
 
-        // Load baseline adult list and reactively keep rule domains + keywords in sync.
+        // Load baseline adult list and reactively keep rule domains + keywords + website allowlist in sync.
         scope.launch {
             runCatching { blocklistManager.loadAdultBlocklist() }
             runCatching {
@@ -190,6 +190,17 @@ class FilteringVpnService : VpnService() {
                     dnsCache.clear()
                 }
             }.onFailure { Timber.w(it, "VPN rules collector failed") }
+        }
+        scope.launch {
+            runCatching {
+                securityStateStore.focusModePrefsFlow.collectLatest { prefs ->
+                    blocklistManager.updateWebsiteAllowlist(
+                        enabled = prefs.websiteAllowlistEnabled,
+                        allowedDomains = prefs.allowedWebsites
+                    )
+                    dnsCache.clear()
+                }
+            }.onFailure { Timber.w(it, "VPN website allowlist collector failed") }
         }
 
         val startedLoop = runCatching {
@@ -319,7 +330,8 @@ class FilteringVpnService : VpnService() {
             BlocklistManager.BlockReason.ADULT_DOMAIN,
             BlocklistManager.BlockReason.ADULT_KEYWORD -> BlockType.ADULT_CONTENT
             BlocklistManager.BlockReason.CUSTOM_DOMAIN,
-            BlocklistManager.BlockReason.CUSTOM_KEYWORD -> BlockType.WEBSITE_ACCESS
+            BlocklistManager.BlockReason.CUSTOM_KEYWORD,
+            BlocklistManager.BlockReason.WEBSITE_ALLOWLIST -> BlockType.WEBSITE_ACCESS
         }
         if (!scope.isActive) return
         scope.launch {

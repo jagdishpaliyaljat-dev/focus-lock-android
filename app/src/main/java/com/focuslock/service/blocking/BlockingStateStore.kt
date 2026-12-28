@@ -2,6 +2,7 @@ package com.focuslock.service.blocking
 
 import android.os.SystemClock
 import com.focuslock.data.repository.RuleRepository
+import com.focuslock.domain.model.AppCategories
 import com.focuslock.domain.model.Rule
 import com.focuslock.domain.model.RuleMode
 import com.focuslock.domain.model.RuleTriggerType
@@ -111,7 +112,12 @@ class BlockingStateStore @Inject constructor(
         val nowElapsed = SystemClock.elapsedRealtime()
         val remainingEmergency = emergencyUnlockUntil - nowElapsed
         val emergencyActive = remainingEmergency in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
-        val quickFocusActive = _focusModePrefs.isQuickFocusActive(nowElapsed)
+        val nowEpoch = System.currentTimeMillis()
+        bedtimeActiveNow = _focusModePrefs.isBedtimeActive(nowEpoch)
+        pomodoroBreakActiveNow = _focusModePrefs.isPomodoroBreakActive(nowEpoch)
+
+        val quickFocusActive = _focusModePrefs.isQuickFocusActive(nowElapsed) ||
+            _focusModePrefs.isPomodoroStudyActive(nowEpoch)
         _quickFocusRemainingMin.value = _focusModePrefs.quickFocusMinutesRemaining(nowElapsed)
 
         val locationUnion = HashSet<String>(geofenceActiveRuleIds.size + wifiActiveRuleIds.size).apply {
@@ -163,23 +169,49 @@ class BlockingStateStore @Inject constructor(
         }
     }
 
+    @Volatile private var bedtimeActiveNow: Boolean = false
+    @Volatile private var pomodoroBreakActiveNow: Boolean = false
+
     fun isBlocked(packageName: String): Boolean {
+        if (pomodoroBreakActiveNow) return false
         if (packageName in blockedPackages) return true
         if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
+            return true
+        }
+        if (bedtimeActiveNow && packageName in BEDTIME_DISTRACTING_PACKAGES) {
             return true
         }
         return false
     }
 
     fun reasonFor(packageName: String): String? {
+        if (pomodoroBreakActiveNow) return null
         activeRuleNames[packageName]?.let { return it }
         if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
             return allowlistRuleName ?: "Study Room mode"
+        }
+        if (bedtimeActiveNow && packageName in BEDTIME_DISTRACTING_PACKAGES) {
+            return "Bedtime Shield"
         }
         return null
     }
 
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
+
+    fun isStudyOrFocusActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = _focusModePrefs
+        return _activeRuleCount.value > 0 ||
+            prefs.isQuickFocusActive() ||
+            prefs.isPomodoroStudyActive(nowEpochMs) ||
+            prefs.isBedtimeActive(nowEpochMs) ||
+            prefs.isExamLockActive(nowEpochMs)
+    }
+
+    fun isShortFormShieldEnforced(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = _focusModePrefs
+        // Keep Reels/Shorts strictly blocked even during Pomodoro breaks ("no-reel break").
+        return prefs.shortFormBlockerEnabled || prefs.isPomodoroBreakActive(nowEpochMs)
+    }
 
     fun isEmergencyUnlockActiveMemory(): Boolean = false
 
@@ -190,6 +222,8 @@ class BlockingStateStore @Inject constructor(
 
     fun isUninstallProtectionActive(): Boolean {
         val nowEpoch = System.currentTimeMillis()
+        // Hard Exam Lock strictly overrides even the monthly unlock pass until the date passes.
+        if (_focusModePrefs.isExamLockActive(nowEpoch)) return true
         val monthlyUnlockActive = SecurityStateStore.isUninstallUnlockWindowActive(
             untilEpochMs = uninstallUnlockUntilEpochMs,
             nowEpochMs = nowEpoch
@@ -212,6 +246,13 @@ class BlockingStateStore @Inject constructor(
          * Packages that always remain accessible in ALLOWLIST (Study Room) mode so calling,
          * emergency access, home screen, and keyboards can never lock the user out.
          */
+        private val BEDTIME_DISTRACTING_PACKAGES: Set<String> =
+            AppCategories.SOCIAL.packages +
+                AppCategories.SHORT_VIDEO.packages +
+                AppCategories.OTT_VIDEO.packages +
+                AppCategories.GAMES.packages +
+                AppCategories.MESSAGING_FORUMS.packages
+
         private val ESSENTIAL_PACKAGES = setOf(
             "com.focuslock",
             "com.focuslock.debug",

@@ -377,6 +377,28 @@ fun RuleEditorScreen(
                             maxLines = 2
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "One-tap categories",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = P.muted
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.focuslock.domain.model.AppCategories.ALL.forEach { category ->
+                            val allIncluded = category.packages.all { it in state.blockedApps }
+                            FocusChip(
+                                text = category.label,
+                                selected = allIncluded,
+                                onClick = { viewModel.addAppCategory(category.packages) }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(16.dp))
                     Hairline()
                     Spacer(Modifier.height(16.dp))

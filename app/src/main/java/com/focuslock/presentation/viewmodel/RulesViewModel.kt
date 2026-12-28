@@ -168,4 +168,18 @@ class RulesViewModel @Inject constructor(
             ruleRepository.saveRule(rule)
         }
     }
+
+    fun addNightSleepPreset() {
+        viewModelScope.launch {
+            val exists = ruleRepository.getEnabledRulesSync().any { it.name == "Night Sleep Shield" }
+            if (exists) {
+                _message.value = "Night Sleep Shield rule already exists."
+                return@launch
+            }
+            val rule = com.focuslock.domain.model.StudyPresets.nightSleepShieldRule()
+            ruleRepository.saveRule(rule)
+            locationStateRefresher.onRulesChanged()
+            _message.value = "Night Sleep Shield added (22:30–06:30)."
+        }
+    }
 }

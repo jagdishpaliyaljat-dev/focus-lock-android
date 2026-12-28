@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -179,6 +180,17 @@ fun HomeScreen(
                 selectedMinutes = state.quickFocusMinutes,
                 onStart = viewModel::startQuickFocus,
                 onStop = viewModel::stopQuickFocus
+            )
+
+            // Study Pomodoro + Subject Tagging + Instant Study Presets
+            StudyPomodoroCard(
+                pomodoro = state.pomodoroState,
+                examLockActive = state.examLockActive,
+                onStartPomodoro = viewModel::startPomodoro,
+                onStopPomodoro = viewModel::stopPomodoro,
+                onExamHallPreset = viewModel::activateExamHallPreset,
+                onNightSleepPreset = viewModel::activateNightSleepPreset,
+                onOpenRules = onOpenRules
             )
 
             // Conditional alert — hidden completely when everything is healthy
@@ -568,3 +580,102 @@ private fun HomeRuleRow(
         )
     }
 }
+
+@Composable
+private fun StudyPomodoroCard(
+    pomodoro: com.focuslock.service.study.PomodoroState,
+    examLockActive: Boolean,
+    onStartPomodoro: (subject: String, studyMinutes: Int, breakMinutes: Int) -> Unit,
+    onStopPomodoro: () -> Unit,
+    onExamHallPreset: () -> Unit,
+    onNightSleepPreset: () -> Unit,
+    onOpenRules: () -> Unit
+) {
+    var selectedSubject by remember(pomodoro.subject) { mutableStateOf(pomodoro.subject) }
+    var nowEpoch by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(pomodoro.phase, pomodoro.phaseEndsAtEpochMs) {
+        while (pomodoro.phase != com.focuslock.service.study.PomodoroPhase.IDLE) {
+            nowEpoch = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000L)
+        }
+    }
+
+    val isActive = pomodoro.phase != com.focuslock.service.study.PomodoroPhase.IDLE &&
+        nowEpoch < pomodoro.phaseEndsAtEpochMs
+    val remSec = if (isActive) pomodoro.remainingSeconds(nowEpoch) else 0
+    val remFormatted = String.format(Locale.US, "%02d:%02d", remSec / 60, remSec % 60)
+
+    FocusCard(cornerRadius = 22.dp, contentPadding = 16.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Eyebrow(if (examLockActive) "Study mode · Exam Lock ON" else "Study Pomodoro & Presets")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        isActive && pomodoro.phase == com.focuslock.service.study.PomodoroPhase.STUDY ->
+                            "${pomodoro.subject} · $remFormatted"
+                        isActive && pomodoro.phase == com.focuslock.service.study.PomodoroPhase.BREAK ->
+                            "No-Reel Break · $remFormatted"
+                        else -> "Pick a subject & cycle"
+                    },
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    color = P.ink
+                )
+            }
+            if (isActive) {
+                CompactButton(text = "Stop", onClick = onStopPomodoro)
+            }
+        }
+
+        if (!isActive) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.focuslock.domain.model.StudyPresets.STUDY_SUBJECTS.take(4).forEach { subject ->
+                    FocusChip(
+                        text = subject,
+                        selected = selectedSubject == subject,
+                        onClick = { selectedSubject = subject }
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactButton(
+                    text = "25 / 5m",
+                    accent = true,
+                    onClick = { onStartPomodoro(selectedSubject, 25, 5) }
+                )
+                CompactButton(
+                    text = "50 / 10m",
+                    dark = true,
+                    onClick = { onStartPomodoro(selectedSubject, 50, 10) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Hairline()
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "INSTANT PRESETS",
+            style = MaterialTheme.typography.labelSmall,
+            color = P.muted
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FocusChip(text = "Exam Hall 90m", selected = false, onClick = onExamHallPreset)
+            FocusChip(text = "Night Sleep", selected = false, onClick = onNightSleepPreset)
+            FocusChip(text = "Library 15m", selected = false, onClick = onOpenRules)
+        }
+    }
+}
+

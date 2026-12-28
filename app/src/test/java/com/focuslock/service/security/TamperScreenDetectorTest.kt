@@ -117,4 +117,26 @@ class TamperScreenDetectorTest {
             )
         )
     }
+
+    @Test
+    fun detectsSamsungDeviceCarePrivateDnsVpnAndStores() {
+        assertTrue(TamperScreenDetector.isOemSecurityPackage("com.samsung.android.lool"))
+        assertTrue(TamperScreenDetector.isOemSecurityPackage("com.samsung.android.app.routines"))
+        assertTrue(TamperScreenDetector.isCompetingVpnPackage("com.cloudflare.onedotonedotonedotone"))
+        assertTrue(TamperScreenDetector.isCompetingVpnPackage("org.torproject.torbrowser"))
+        assertTrue(TamperScreenDetector.isStorePackage("com.android.vending"))
+        assertTrue(TamperScreenDetector.isStorePackage("com.sec.android.app.samsungapps"))
+        assertTrue(
+            TamperScreenDetector.isSensitiveSettingsScreen(
+                className = "com.android.settings.network.PrivateDnsSettings",
+                visibleTexts = listOf("Private DNS")
+            )
+        )
+        assertTrue(
+            TamperScreenDetector.isSensitiveSettingsScreen(
+                className = "com.samsung.android.lool.MainActivity",
+                visibleTexts = listOf("Background usage limits", "Deep sleeping apps")
+            )
+        )
+    }
 }
