@@ -96,11 +96,44 @@ fun MapPickerScreen(
     var locating by remember { mutableStateOf(false) }
     var fixAccuracy by remember { mutableStateOf<Float?>(null) }
     var fixProvider by remember { mutableStateOf<String?>(null) }
-    var satellitesUsed by remember { mutableStateOf<Int?>(null) }
-    var satellitesTotal by remember { mutableStateOf<Int?>(null) }
+    var gnssSummary by remember { mutableStateOf<com.focuslock.service.location.GnssSignalSummary?>(null) }
     var stopGnssObserver by remember { mutableStateOf<(() -> Unit)?>(null) }
     var gpsStatusHint by remember { mutableStateOf<String?>(null) }
     var locateJob by remember { mutableStateOf<Job?>(null) }
+    val localView = androidx.compose.ui.platform.LocalView.current
+
+    DisposableEffect(locating) {
+        val prev = localView.keepScreenOn
+        if (locating) localView.keepScreenOn = true
+        onDispose { localView.keepScreenOn = prev }
+    }
+
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { }
+
+    fun promptHighAccuracyIfNeeded() {
+        runCatching {
+            val req = com.google.android.gms.location.LocationRequest.Builder(
+                com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                1_000L
+            ).build()
+            val settingsReq = com.google.android.gms.location.LocationSettingsRequest.Builder()
+                .addLocationRequest(req)
+                .setAlwaysShow(true)
+                .build()
+            com.google.android.gms.location.LocationServices.getSettingsClient(context)
+                .checkLocationSettings(settingsReq)
+                .addOnFailureListener { exc ->
+                    if (exc is com.google.android.gms.common.api.ResolvableApiException) {
+                        runCatching {
+                            val sender = androidx.activity.result.IntentSenderRequest.Builder(exc.resolution).build()
+                            locationSettingsLauncher.launch(sender)
+                        }
+                    }
+                }
+        }
+    }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -126,6 +159,7 @@ fun MapPickerScreen(
     }
 
     fun moveToCurrentLocation() {
+        promptHighAccuracyIfNeeded()
         if (!PermissionUtils.isLocationServicesEnabled(context)) {
             gpsStatusHint = "Device Location (GPS) is turned off. Turn it on to pin your exact spot."
             return
@@ -134,17 +168,16 @@ fun MapPickerScreen(
         gpsStatusHint = null
         locateJob?.cancel()
         stopGnssObserver?.invoke()
-        stopGnssObserver = LocationStateRefresher.observeGnssStatus(context) { used, total ->
-            satellitesUsed = used
-            satellitesTotal = total
+        stopGnssObserver = LocationStateRefresher.observeGnssStatus(context) { summary ->
+            gnssSummary = summary
         }
-        val targetAcc = radius.toFloat().coerceAtLeast(15f)
+        val targetAcc = radius.toFloat().coerceAtLeast(10f)
         var zoomedOnce = false
         locateJob = scope.launch {
             val sample = LocationStateRefresher.fetchAccurateFix(
                 context = context,
-                maxSamples = 10,
-                timeoutMs = 18_000L,
+                maxSamples = 12,
+                timeoutMs = 24_000L,
                 targetAccuracyMeters = targetAcc,
                 onProgress = { progress ->
                     lat = progress.latitude
@@ -171,9 +204,12 @@ fun MapPickerScreen(
                 val targetZoom = recommendedZoomForRadius(radius)
                 controller.moveTo(sample.latitude, sample.longitude, targetZoom)
                 controller.update(sample.latitude, sample.longitude, radius, acc)
+                val weakSky = (gnssSummary?.avgCn0DbHz ?: 99f) < 22f
                 gpsStatusHint = when {
                     PermissionUtils.hasOnlyCoarseLocation(context) ->
                         "Approximate location only — enable Precise location for ${radius}m accuracy."
+                    sample.accuracyMeters > radius && weakSky ->
+                        "Weak indoor satellite signal (${LocationStateRefresher.formatAccuracyMeters(sample.accuracyMeters)}). Step near a window or add Wi-Fi backup."
                     sample.accuracyMeters > radius ->
                         "GPS accuracy (${LocationStateRefresher.formatAccuracyMeters(sample.accuracyMeters)}) is wider than ${radius}m. Move near a window or tap the map to fine-tune."
                     else -> null
@@ -299,11 +335,15 @@ fun MapPickerScreen(
                         color = P.hero.copy(alpha = 0.9f),
                         border = BorderStroke(1.dp, P.heroLine)
                     ) {
-                        val targetMeters = radius.coerceAtLeast(15)
+                        val targetMeters = radius.coerceAtLeast(10)
                         val liveAcc = fixAccuracy
-                        val satLabel = if (satellitesUsed != null && satellitesTotal != null) {
-                            " · ${satellitesUsed}/${satellitesTotal} sats"
-                        } else ""
+                        val satLabel = gnssSummary?.let { g ->
+                            buildString {
+                                append(" · ${g.usedInFix}/${g.totalVisible} sats")
+                                if (g.dualFrequencyCount > 0) append(" · L5×${g.dualFrequencyCount}")
+                                g.avgCn0DbHz?.let { cn0 -> append(" · ${cn0.toInt()}dB") }
+                            }
+                        } ?: ""
                         val provLabel = LocationStateRefresher.shortProviderLabel(fixProvider)
                             .takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
                         val accLabel = liveAcc?.let { LocationStateRefresher.formatAccuracyMeters(it) }

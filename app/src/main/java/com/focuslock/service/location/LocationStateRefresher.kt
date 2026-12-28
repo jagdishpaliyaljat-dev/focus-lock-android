@@ -62,6 +62,14 @@ data class GeoSample(
     val provider: String? = null
 )
 
+/** Live GNSS satellite telemetry for diagnosing indoor/outdoor lock quality. */
+data class GnssSignalSummary(
+    val usedInFix: Int,
+    val totalVisible: Int,
+    val avgCn0DbHz: Float? = null,
+    val dualFrequencyCount: Int = 0
+)
+
 /** Live diagnostic state for rules UI and troubleshooting. */
 data class LocationDiagnostic(
     val lastSample: GeoSample? = null,
@@ -75,6 +83,7 @@ data class LocationDiagnostic(
 /**
  * High-accuracy, battery-aware location engine built to make small zones (10-50m) reliable:
  * - Multi-sample inverse-variance + time-decay weighted centroid with spatial outlier rejection
+ * - 2D Kalman filter smoothing continuous tracking with velocity-gated multipath damping
  * - Motion-aware rolling buffer reset (never smears old positions when walking in/out)
  * - Accuracy-aware last-known selection with monotonic age handling (no negative-age drops)
  * - High-accuracy burst combining FusedLocationProvider (zero batching) + raw GPS_PROVIDER assist
@@ -99,9 +108,10 @@ class LocationStateRefresher @Inject constructor(
     private val outsideStreak = ConcurrentHashMap<String, Int>()
     private val ruleDistances = ConcurrentHashMap<String, Float>()
 
-    // Rolling window for continuous precision tracking fixes.
+    // Rolling window + 2D Kalman filter for continuous precision tracking fixes.
     private val rollingLock = Any()
     private val rollingSamples = mutableListOf<GeoSample>()
+    private val kalmanFilter = GeoKalmanFilter()
 
     private val trackingLock = Any()
     @Volatile private var precisionCallback: LocationCallback? = null
@@ -247,10 +257,11 @@ class LocationStateRefresher @Inject constructor(
                     return@withLock 0
                 }
 
-                // Seed rolling buffer with fresh burst fix so subsequent tracking starts accurately.
+                // Seed rolling buffer and Kalman filter with fresh burst fix so subsequent tracking starts accurately.
                 synchronized(rollingLock) {
                     rollingSamples.clear()
                     rollingSamples.add(resolved)
+                    kalmanFilter.seed(resolved)
                 }
 
                 val resolvedAgeMs = computeAgeMs(resolved, System.currentTimeMillis(), SystemClock.elapsedRealtime())
@@ -308,7 +319,9 @@ class LocationStateRefresher @Inject constructor(
             while (rollingSamples.size > MAX_ROLLING_SAMPLES) {
                 rollingSamples.removeAt(0)
             }
-            computeWeightedCentroid(rollingSamples.toList(), nowMs = nowMs, nowElapsedMs = nowElapsed)
+            val centroid = computeWeightedCentroid(rollingSamples.toList(), nowMs = nowMs, nowElapsedMs = nowElapsed)
+                ?: return@synchronized null
+            kalmanFilter.process(centroid)
         } ?: return
 
         scope.launch {
@@ -405,7 +418,10 @@ class LocationStateRefresher @Inject constructor(
             cb to raw
         }
         if (toRemove == null && rawToRemove == null) return
-        synchronized(rollingLock) { rollingSamples.clear() }
+        synchronized(rollingLock) {
+            rollingSamples.clear()
+            kalmanFilter.reset()
+        }
         toRemove?.let { runCatching { fusedClient.removeLocationUpdates(it) } }
         rawToRemove?.let { listener ->
             runCatching {
@@ -655,14 +671,19 @@ class LocationStateRefresher @Inject constructor(
             return dist > 35f && impliedSpeed > maxSpeedMps && isMuchWorseAcc
         }
 
+        /** True for L5 / E5a / E5b / B2a dual-frequency bands that drastically reduce building multipath. */
+        internal fun isDualFrequencyL5(carrierFrequencyHz: Float): Boolean =
+            carrierFrequencyHz in 1_160_000_000f..1_240_000_000f
+
         /**
-         * Observes live GNSS satellite lock count (used-in-fix / visible) for the map picker HUD.
+         * Observes live GNSS satellite lock quality (used-in-fix, visible, average CN0 dB-Hz,
+         * and dual-frequency L5 count) for the map picker HUD.
          * Returns a cleanup lambda that unregisters the callback cleanly.
          */
         @SuppressLint("MissingPermission")
         fun observeGnssStatus(
             context: Context,
-            onStatus: (usedInFix: Int, totalVisible: Int) -> Unit
+            onStatus: (GnssSignalSummary) -> Unit
         ): () -> Unit {
             if (!PermissionUtils.hasFineLocation(context)) return {}
             val lm = runCatching {
@@ -671,11 +692,33 @@ class LocationStateRefresher @Inject constructor(
             val callback = object : GnssStatus.Callback() {
                 override fun onSatelliteStatusChanged(status: GnssStatus) {
                     var used = 0
+                    var dualFreq = 0
+                    var cn0Sum = 0.0
+                    var cn0Count = 0
                     val total = status.satelliteCount
                     for (idx in 0 until total) {
-                        if (status.usedInFix(idx)) used++
+                        val isUsed = status.usedInFix(idx)
+                        if (isUsed) {
+                            used++
+                            val cn0 = status.getCn0DbHz(idx)
+                            if (cn0 > 0f) {
+                                cn0Sum += cn0
+                                cn0Count++
+                            }
+                        }
+                        if (status.hasCarrierFrequencyHz(idx) && isDualFrequencyL5(status.getCarrierFrequencyHz(idx))) {
+                            dualFreq++
+                        }
                     }
-                    onStatus(used, total)
+                    val avgCn0 = if (cn0Count > 0) (cn0Sum / cn0Count).toFloat() else null
+                    onStatus(
+                        GnssSignalSummary(
+                            usedInFix = used,
+                            totalVisible = total,
+                            avgCn0DbHz = avgCn0,
+                            dualFrequencyCount = dualFreq
+                        )
+                    )
                 }
             }
             val registered = runCatching {
@@ -844,6 +887,10 @@ class LocationStateRefresher @Inject constructor(
                                 override fun onProviderDisabled(provider: String) {}
                             }
                             rawGpsListener = listener
+                            runCatching {
+                                locationManager.sendExtraCommand(LocationManager.GPS_PROVIDER, "force_xtra_injection", null)
+                                locationManager.sendExtraCommand(LocationManager.GPS_PROVIDER, "force_time_injection", null)
+                            }
                             runCatching {
                                 locationManager.requestLocationUpdates(
                                     LocationManager.GPS_PROVIDER,
