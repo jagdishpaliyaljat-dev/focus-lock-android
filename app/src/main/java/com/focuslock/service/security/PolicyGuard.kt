@@ -32,7 +32,7 @@ object PolicyGuard {
         if (old.ruleMode == RuleMode.ALLOWLIST && new.ruleMode == RuleMode.ALLOWLIST) {
             // In ALLOWLIST mode, adding any new allowed app weakens focus protection.
             if ((newApps - oldApps).isNotEmpty()) return true
-        } else {
+        } else if (old.ruleMode == RuleMode.BLOCKLIST && new.ruleMode == RuleMode.BLOCKLIST) {
             // In BLOCKLIST mode, removing any blocked app (not just reducing size) weakens protection.
             if ((oldApps - newApps).isNotEmpty()) return true
         }
@@ -50,16 +50,51 @@ object PolicyGuard {
             new.triggerType != RuleTriggerType.SCHEDULE_ONLY
         ) return true
 
-        // Narrowing schedule or removing any active day weakens protection.
+        // For location-based rules, shrinking radius, moving the pin, or removing/changing Wi-Fi weakens lock.
+        if (old.triggerType == RuleTriggerType.LOCATION_OR_WIFI &&
+            new.triggerType == RuleTriggerType.LOCATION_OR_WIFI
+        ) {
+            if (new.radiusMeters < old.radiusMeters) return true
+
+            val oldHasCoords = (old.latitude != 0.0 || old.longitude != 0.0)
+            if (oldHasCoords) {
+                val movedLat = kotlin.math.abs(new.latitude - old.latitude) > 1e-6
+                val movedLng = kotlin.math.abs(new.longitude - old.longitude) > 1e-6
+                if (movedLat || movedLng) return true
+            }
+
+            val oldWifi = old.wifiSsid?.trim().orEmpty()
+            val newWifi = new.wifiSsid?.trim().orEmpty()
+            if (oldWifi.isNotEmpty() && !oldWifi.equals(newWifi, ignoreCase = true)) {
+                return true
+            }
+        }
+
+        // Enabling a schedule restriction on an always-active rule weakens protection.
         if (!old.schedule.enabled && new.schedule.enabled) return true
-        val oldDays = old.schedule.days.toSet()
-        val newDays = new.schedule.days.toSet()
+        // Every (day, minute) previously locked must remain locked (prevents shifting or narrowing windows).
         if (old.schedule.enabled && new.schedule.enabled) {
-            if ((oldDays - newDays).isNotEmpty()) return true
-            if (scheduleDurationMinutes(new.schedule) < scheduleDurationMinutes(old.schedule)) return true
+            if (!scheduleCoversAllMinutes(superset = new.schedule, subset = old.schedule)) return true
         }
 
         return false
+    }
+
+    /**
+     * Returns true if every (day, minuteOfDay) active in [subset] is also active in [superset].
+     * Correctly handles same-day, overnight, and cross-day rollover windows.
+     */
+    fun scheduleCoversAllMinutes(superset: RuleSchedule, subset: RuleSchedule): Boolean {
+        if (!superset.enabled) return true
+        if (!subset.enabled) return false
+        for (day in com.focuslock.domain.model.WeekDay.entries) {
+            for (minute in 0 until 1440) {
+                if (subset.isActiveAt(day, minute) && !superset.isActiveAt(day, minute)) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     /** Duration of a schedule window in minutes, supporting overnight windows (e.g. 22:00 -> 06:00). */

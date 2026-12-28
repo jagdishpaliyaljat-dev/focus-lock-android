@@ -150,6 +150,13 @@ fun RuleEditorScreen(
                     .padding(horizontal = 20.dp)
                     .padding(top = 8.dp, bottom = 24.dp)
             ) {
+                if (state.strengthenOnlyMode) {
+                    Notice(
+                        text = "Strengthen-only mode: you can add apps, websites, keywords, Wi-Fi, increase radius, add days, or extend time anytime. Removing or reducing is allowed during ${state.unlockWindowLabel}.",
+                        tone = NoticeTone.Warm
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
                 SectionHeading(title = "Trigger")
                 Spacer(Modifier.height(8.dp))
                 FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {

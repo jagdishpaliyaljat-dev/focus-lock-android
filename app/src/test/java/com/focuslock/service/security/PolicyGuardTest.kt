@@ -79,6 +79,64 @@ class PolicyGuardTest {
         assertEquals("23:30–00:30 (+1d)", overnight.getUnlockWindowDisplay())
     }
 
+    @Test
+    fun radiusIncreaseAllowedAndDecreaseBlocked() {
+        val old = baseRule() // radius = 50
+        val bigger = old.copy(radiusMeters = 100)
+        val smaller = old.copy(radiusMeters = 25)
+
+        assertFalse(PolicyGuard.isWeakening(old, bigger))
+        assertTrue(PolicyGuard.isWeakening(old, smaller))
+    }
+
+    @Test
+    fun movingLocationPinOrRemovingWifiIsWeakeningButAddingWifiIsAllowed() {
+        val old = baseRule().copy(wifiSsid = null)
+        val addedWifi = old.copy(wifiSsid = "Office_WiFi")
+        val movedPin = old.copy(latitude = 28.61, longitude = 77.21)
+
+        assertFalse(PolicyGuard.isWeakening(old, addedWifi))
+        assertTrue(PolicyGuard.isWeakening(old, movedPin))
+
+        val withWifi = baseRule().copy(wifiSsid = "Office_WiFi")
+        assertTrue(PolicyGuard.isWeakening(withWifi, withWifi.copy(wifiSsid = null)))
+        assertTrue(PolicyGuard.isWeakening(withWifi, withWifi.copy(wifiSsid = "Home_WiFi")))
+        assertFalse(PolicyGuard.isWeakening(withWifi, withWifi.copy(wifiSsid = "office_wifi")))
+    }
+
+    @Test
+    fun scheduleExtensionAllowedAndShiftOrNarrowingBlocked() {
+        val old = baseRule(schedule = RuleSchedule(enabled = true, startMinuteOfDay = 9 * 60, endMinuteOfDay = 17 * 60, days = listOf(WeekDay.MONDAY, WeekDay.TUESDAY)))
+        val extended = old.copy(schedule = old.schedule.copy(startMinuteOfDay = 8 * 60, endMinuteOfDay = 19 * 60, days = WeekDay.entries))
+        val shiftedLonger = old.copy(schedule = old.schedule.copy(startMinuteOfDay = 0, endMinuteOfDay = 9 * 60))
+        val narrowed = old.copy(schedule = old.schedule.copy(startMinuteOfDay = 9 * 60, endMinuteOfDay = 16 * 60))
+        val alwaysOn = old.copy(schedule = old.schedule.copy(enabled = false))
+
+        assertFalse(PolicyGuard.isWeakening(old, extended))
+        assertFalse(PolicyGuard.isWeakening(old, alwaysOn))
+        assertTrue("Shifting a window even with longer duration drops locked minutes", PolicyGuard.isWeakening(old, shiftedLonger))
+        assertTrue(PolicyGuard.isWeakening(old, narrowed))
+    }
+
+    @Test
+    fun overnightScheduleExtensionAllowed() {
+        val old = baseRule(schedule = RuleSchedule(enabled = true, startMinuteOfDay = 22 * 60, endMinuteOfDay = 6 * 60, days = WeekDay.entries))
+        val extended = old.copy(schedule = old.schedule.copy(startMinuteOfDay = 21 * 60, endMinuteOfDay = 7 * 60))
+
+        assertFalse(PolicyGuard.isWeakening(old, extended))
+    }
+
+    @Test
+    fun addingDomainsKeywordsAndUpgradingToScheduleOnlyAllowed() {
+        val old = baseRule(triggerType = RuleTriggerType.LOCATION_OR_WIFI)
+        val stricter = old.copy(
+            triggerType = RuleTriggerType.SCHEDULE_ONLY,
+            blockedDomains = old.blockedDomains + "reddit.com",
+            blockedKeywords = old.blockedKeywords + "shorts"
+        )
+        assertFalse(PolicyGuard.isWeakening(old, stricter))
+    }
+
     private fun baseRule(
         apps: List<String> = listOf("com.instagram.android"),
         triggerType: RuleTriggerType = RuleTriggerType.LOCATION_OR_WIFI,

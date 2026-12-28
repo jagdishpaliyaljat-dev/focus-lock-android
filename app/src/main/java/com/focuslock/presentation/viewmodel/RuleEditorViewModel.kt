@@ -39,7 +39,9 @@ data class RuleEditorUiState(
     val isSaving: Boolean = false,
     val saved: Boolean = false,
     val pendingNotice: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val strengthenOnlyMode: Boolean = false,
+    val unlockWindowLabel: String = ""
 )
 
 @HiltViewModel
@@ -58,6 +60,8 @@ class RuleEditorViewModel @Inject constructor(
         if (ruleId.isNullOrBlank()) return
         viewModelScope.launch {
             val rule = ruleRepository.getRuleById(ruleId) ?: return@launch
+            val settings = settingsRepository.getSettingsSync()
+            val canModify = PolicyGuard.canModifySettings(settings)
             _uiState.value = RuleEditorUiState(
                 id = rule.id,
                 name = rule.name,
@@ -73,7 +77,9 @@ class RuleEditorViewModel @Inject constructor(
                 scheduleEnabled = rule.schedule.enabled,
                 startMinute = rule.schedule.startMinuteOfDay,
                 endMinute = rule.schedule.endMinuteOfDay,
-                selectedDays = rule.schedule.days
+                selectedDays = rule.schedule.days,
+                strengthenOnlyMode = !canModify && rule.isEnabled,
+                unlockWindowLabel = settings.getUnlockWindowDisplay()
             )
         }
     }
@@ -210,7 +216,7 @@ class RuleEditorViewModel @Inject constructor(
                 if (!canModify) {
                     _uiState.value = s.copy(
                         isSaving = false,
-                        error = "Weakening is only allowed during the unlock window (${settings.getUnlockWindowDisplay()}) and takes 24h to apply."
+                        error = "Lock active — you can only strengthen this rule (add apps, sites, keywords, Wi-Fi, increase radius, add days, or extend time). Reducing is allowed during ${settings.getUnlockWindowDisplay()}."
                     )
                     return@launch
                 }
@@ -224,23 +230,25 @@ class RuleEditorViewModel @Inject constructor(
                 return@launch
             }
 
-            if (existing != null && !canModify) {
-                _uiState.value = s.copy(
-                    isSaving = false,
-                    error = "Existing rules can only be changed during the unlock window (${settings.getUnlockWindowDisplay()})."
-                )
-                return@launch
-            }
-
-            // Strengthening or creating a new rule takes effect immediately.
+            // Creating a new rule or strengthening an existing one (adding apps/sites/keywords,
+            // increasing radius, extending schedule, adding Wi-Fi, etc.) applies immediately anytime.
             val toSave = candidate.copy(weakenedAt = null)
             pendingRuleChangeManager.cancelForRule(toSave.id)
             ruleRepository.saveRule(toSave)
-            locationStateRefresher.resetRuleState(toSave.id)
-            geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
-            locationStateRefresher.onRulesChanged()
-            if (!isScheduleOnly) {
-                locationStateRefresher.requestRefresh(freshFix = true)
+
+            val locationChanged = existing == null ||
+                existing.triggerType != toSave.triggerType ||
+                existing.latitude != toSave.latitude ||
+                existing.longitude != toSave.longitude ||
+                existing.radiusMeters != toSave.radiusMeters ||
+                existing.wifiSsid != toSave.wifiSsid
+            if (locationChanged) {
+                locationStateRefresher.resetRuleState(toSave.id)
+                geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
+                locationStateRefresher.onRulesChanged()
+                if (!isScheduleOnly) {
+                    locationStateRefresher.requestRefresh(freshFix = true)
+                }
             }
             _uiState.value = _uiState.value.copy(isSaving = false, saved = true)
         }
