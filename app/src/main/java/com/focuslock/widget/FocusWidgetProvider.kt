@@ -39,12 +39,15 @@ class FocusWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        if (appWidgetIds.isEmpty()) return
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching {
-                updateWidgets(context, appWidgetManager, appWidgetIds)
-            }.also {
-                pendingResult.finish()
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                    updateWidgets(context, appWidgetManager, appWidgetIds)
+                }
+            } finally {
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -55,23 +58,25 @@ class FocusWidgetProvider : AppWidgetProvider() {
             ACTION_START_STUDY_50M -> {
                 val pendingResult = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                    runCatching {
-                        val ep = EntryPointAccessors.fromApplication(
-                            context.applicationContext,
-                            WidgetEntryPoint::class.java
-                        )
-                        val store = ep.securityStateStore()
-                        val prefs = store.focusModePrefsFlow.first()
-                        val next = PomodoroEngine.startStudy(
-                            subject = prefs.pomodoroState.subject.ifBlank { "Deep Study" },
-                            studyMinutes = 50,
-                            breakMinutes = 10
-                        )
-                        store.updatePomodoroState(next)
-                        BlockingForegroundService.syncRules(context)
-                        refreshAll(context)
-                    }.also {
-                        pendingResult.finish()
+                    try {
+                        kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                            val ep = EntryPointAccessors.fromApplication(
+                                context.applicationContext,
+                                WidgetEntryPoint::class.java
+                            )
+                            val store = ep.securityStateStore()
+                            val prefs = store.focusModePrefsFlow.first()
+                            val next = PomodoroEngine.startStudy(
+                                subject = prefs.pomodoroState.subject.ifBlank { "Deep Study" },
+                                studyMinutes = 50,
+                                breakMinutes = 10
+                            )
+                            store.updatePomodoroState(next)
+                            BlockingForegroundService.syncRules(context)
+                            refreshAll(context)
+                        }
+                    } finally {
+                        runCatching { pendingResult.finish() }
                     }
                 }
             }
@@ -152,6 +157,9 @@ class FocusWidgetProvider : AppWidgetProvider() {
 
         fun refreshAll(context: Context) {
             runCatching {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, FocusWidgetProvider::class.java))
+                if (ids.isEmpty()) return
                 val intent = Intent(context, FocusWidgetProvider::class.java).apply {
                     action = ACTION_REFRESH
                 }

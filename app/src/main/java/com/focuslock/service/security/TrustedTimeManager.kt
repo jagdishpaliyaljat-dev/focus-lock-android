@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import java.util.Calendar
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -71,7 +70,13 @@ class TrustedTimeManager @Inject constructor(
         // Use wall clock for window-of-day; tamper detection flags manipulation.
         val now = Calendar.getInstance()
         val currentMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        return currentMinute in startMinute..endMinute
+        val start = startMinute.coerceIn(0, 1439)
+        val end = endMinute.coerceIn(0, 1439)
+        return if (start <= end) {
+            currentMinute in start..end
+        } else {
+            currentMinute >= start || currentMinute <= end
+        }
     }
 
     companion object {

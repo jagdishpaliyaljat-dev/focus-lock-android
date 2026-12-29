@@ -170,7 +170,7 @@ class HomeViewModel @Inject constructor(
         val diffMinutes = if (currentMinute < start) start - currentMinute else (24 * 60 - currentMinute) + start
         val hours = diffMinutes / 60
         val minutes = diffMinutes % 60
-        return String.format("%02dh %02dm", hours, minutes)
+        return String.format(java.util.Locale.US, "%02dh %02dm", hours, minutes)
     }
 
     private fun computeStreak(daysWithData: List<String>): Int {

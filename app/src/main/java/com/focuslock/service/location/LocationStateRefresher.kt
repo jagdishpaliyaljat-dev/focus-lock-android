@@ -405,6 +405,10 @@ class LocationStateRefresher @Inject constructor(
                 _diagnosticFlow.value = _diagnosticFlow.value.copy(precisionTrackingActive = true)
             }.onFailure { e ->
                 Timber.w(e, "Precision tracking request exception")
+                rawPrecisionListener?.let { listener ->
+                    rawPrecisionListener = null
+                    runCatching { lm?.removeUpdates(listener) }
+                }
             }
         }
     }
@@ -660,9 +664,13 @@ class LocationStateRefresher @Inject constructor(
             nowElapsedMs: Long? = null,
             maxSpeedMps: Float = 40f
         ): Boolean {
-            val prevAge = computeAgeMs(previous, nowWallMs, nowElapsedMs)
-            val currAge = computeAgeMs(current, nowWallMs, nowElapsedMs)
-            val dtMs = (prevAge - currAge).coerceAtLeast(0L)
+            val prevElapsed = previous.elapsedRealtimeMs
+            val currElapsed = current.elapsedRealtimeMs
+            val dtMs = if (prevElapsed != null && currElapsed != null && prevElapsed > 0L && currElapsed > 0L) {
+                (currElapsed - prevElapsed).coerceAtLeast(0L)
+            } else {
+                (current.timestampMs - previous.timestampMs).coerceAtLeast(0L)
+            }
             if (dtMs > 15_000L) return false
             val dtSec = (dtMs / 1000f).coerceAtLeast(1f)
             val dist = haversineMeters(previous.latitude, previous.longitude, current.latitude, current.longitude)

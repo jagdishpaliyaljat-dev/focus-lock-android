@@ -128,7 +128,9 @@ class RulesViewModel @Inject constructor(
             locationStateRefresher.resetRuleState(id)
             geofenceManager.registerRules(ruleRepository.getEnabledRulesSync())
             locationStateRefresher.onRulesChanged()
-            locationStateRefresher.requestRefresh(freshFix = true)
+            if (existing.triggerType != com.focuslock.domain.model.RuleTriggerType.SCHEDULE_ONLY) {
+                locationStateRefresher.requestRefresh(freshFix = true)
+            }
         }
     }
 
@@ -144,6 +146,7 @@ class RulesViewModel @Inject constructor(
         schedule: RuleSchedule
     ) {
         viewModelScope.launch {
+            val settings = settingsRepository.getSettingsSync()
             val existing = id?.let { ruleRepository.getRuleById(it) }
             val rule = (existing ?: Rule(
                 name = name,
@@ -165,7 +168,17 @@ class RulesViewModel @Inject constructor(
                 schedule = schedule,
                 updatedAt = System.currentTimeMillis()
             )
-            ruleRepository.saveRule(rule)
+            if (existing != null && PolicyGuard.isWeakening(existing, rule)) {
+                if (!PolicyGuard.canModifySettings(settings)) {
+                    _message.value = "Lock active — weakening allowed only during ${settings.getUnlockWindowDisplay()}."
+                    return@launch
+                }
+                pendingRuleChangeManager.scheduleWeaken(rule)
+                _message.value = "Weakening scheduled — current rule stays active for 24 hours."
+                return@launch
+            }
+            pendingRuleChangeManager.cancelForRule(rule.id)
+            ruleRepository.saveRule(rule.copy(weakenedAt = null))
         }
     }
 

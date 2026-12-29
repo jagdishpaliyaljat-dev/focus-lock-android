@@ -59,13 +59,12 @@ class FilteringVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
+    private var readerThread: Thread? = null
     private var executor: ExecutorService = Executors.newFixedThreadPool(WORKER_THREADS)
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Timber.e(throwable, "Uncaught coroutine error in FilteringVpnService")
     }
     private var scope: CoroutineScope = newScope()
-
-    @Volatile private var emergencyUnlockUntilElapsed: Long = 0L
 
     private val recentLoggedDomains = ConcurrentHashMap<String, Long>()
     private val dnsCache: MutableMap<String, CachedDnsResponse> = Collections.synchronizedMap(
@@ -170,41 +169,50 @@ class FilteringVpnService : VpnService() {
         _isRunning.value = true
         Timber.i("FilteringVpnService started")
 
-        // Cache emergency bypass timestamp so DNS packets never block on disk I/O.
-        scope.launch {
-            runCatching {
-                securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
-                    emergencyUnlockUntilElapsed = until
-                }
-            }.onFailure { Timber.w(it, "Emergency bypass flow stopped") }
-        }
-
         // Load baseline adult list and reactively keep rule domains + keywords + website allowlist in sync.
+        // Only invalidate DNS cache when blocking rules actually change (not on unrelated pref/timer ticks).
         scope.launch {
             runCatching { blocklistManager.loadAdultBlocklist() }
+            var lastSignature: Pair<Set<String>, Set<String>>? = null
             runCatching {
                 ruleRepository.getEnabledRules().collectLatest { rules ->
-                    val domains = rules.flatMap { it.blockedDomains }
-                    val keywords = rules.flatMap { it.blockedKeywords }
-                    blocklistManager.updateCustomRules(domains, keywords)
-                    dnsCache.clear()
+                    val domains = rules.flatMapTo(mutableListOf()) { it.blockedDomains }
+                    val keywords = rules.flatMapTo(mutableListOf()) { it.blockedKeywords }
+                    val sig = domains.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet() to
+                        keywords.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+                    if (sig != lastSignature) {
+                        lastSignature = sig
+                        blocklistManager.updateCustomRules(domains, keywords)
+                        dnsCache.clear()
+                    }
                 }
             }.onFailure { Timber.w(it, "VPN rules collector failed") }
         }
         scope.launch {
+            var lastAllowlist: Pair<Boolean, Set<String>>? = null
             runCatching {
                 securityStateStore.focusModePrefsFlow.collectLatest { prefs ->
-                    blocklistManager.updateWebsiteAllowlist(
-                        enabled = prefs.websiteAllowlistEnabled,
-                        allowedDomains = prefs.allowedWebsites
-                    )
-                    dnsCache.clear()
+                    val sig = prefs.websiteAllowlistEnabled to prefs.allowedWebsites
+                    if (sig != lastAllowlist) {
+                        lastAllowlist = sig
+                        blocklistManager.updateWebsiteAllowlist(
+                            enabled = prefs.websiteAllowlistEnabled,
+                            allowedDomains = prefs.allowedWebsites
+                        )
+                        dnsCache.clear()
+                    }
                 }
             }.onFailure { Timber.w(it, "VPN website allowlist collector failed") }
         }
 
+        // Dedicated reader thread so upstream DNS timeouts never starve tunnel packet reads.
         val startedLoop = runCatching {
-            executor.execute { runLoop(fd) }
+            val t = Thread({ runLoop(fd) }, "focuslock-vpn-reader").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY + 1
+            }
+            readerThread = t
+            t.start()
             true
         }.onFailure {
             Timber.e(it, "Failed to start VPN reader thread")
@@ -324,6 +332,9 @@ class FilteringVpnService : VpnService() {
         val now = SystemClock.elapsedRealtime()
         val last = recentLoggedDomains[normalized]
         if (last != null && now - last < DOMAIN_LOG_THROTTLE_MS) return
+        if (recentLoggedDomains.size > MAX_RECENT_LOGGED_DOMAINS) {
+            recentLoggedDomains.entries.removeIf { now - it.value >= DOMAIN_LOG_THROTTLE_MS }
+        }
         recentLoggedDomains[normalized] = now
 
         val blockType = when (reason) {
@@ -349,12 +360,11 @@ class FilteringVpnService : VpnService() {
     }
 
     private fun forwardDns(payload: ByteArray): ByteArray? {
-        for (dnsIp in UPSTREAM_DNS_SERVERS) {
+        for (upstream in UPSTREAM_DNS_ADDRESSES) {
             val result = try {
                 DatagramSocket().use { socket ->
                     protect(socket)
                     socket.soTimeout = UPSTREAM_TIMEOUT_MS
-                    val upstream = InetAddress.getByName(dnsIp)
                     socket.send(DatagramPacket(payload, payload.size, upstream, 53))
                     val buf = ByteArray(4096)
                     val resp = DatagramPacket(buf, buf.size)
@@ -362,7 +372,7 @@ class FilteringVpnService : VpnService() {
                     buf.copyOf(resp.length)
                 }
             } catch (t: Throwable) {
-                Timber.w(t, "DNS forward failed for $dnsIp")
+                Timber.w(t, "DNS forward failed for ${upstream.hostAddress}")
                 null
             }
             if (result != null) return result
@@ -448,6 +458,8 @@ class FilteringVpnService : VpnService() {
         _isRunning.value = false
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+        runCatching { readerThread?.interrupt() }
+        readerThread = null
         dnsCache.clear()
         runCatching { executor.shutdownNow() }
         scope.cancel()
@@ -474,15 +486,18 @@ class FilteringVpnService : VpnService() {
         const val CHANNEL_ID = "focus_lock_vpn"
         const val NOTIFICATION_ID = 1003
         private const val VPN_DNS = "10.0.0.1"
-        private val UPSTREAM_DNS_SERVERS = listOf(
-            "185.228.168.168", // CleanBrowsing Family primary
-            "185.228.169.168", // CleanBrowsing Family secondary
-            "1.1.1.3",         // Cloudflare Family (malware + adult)
-            "9.9.9.9"          // Quad9 fallback
-        )
+        private val UPSTREAM_DNS_ADDRESSES: List<InetAddress> by lazy {
+            listOf(
+                "185.228.168.168", // CleanBrowsing Family primary
+                "185.228.169.168", // CleanBrowsing Family secondary
+                "1.1.1.3",         // Cloudflare Family (malware + adult)
+                "9.9.9.9"          // Quad9 fallback
+            ).mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
+        }
         private const val UPSTREAM_TIMEOUT_MS = 2_000
         private const val WORKER_THREADS = 4
         private const val MAX_DNS_CACHE_SIZE = 512
+        private const val MAX_RECENT_LOGGED_DOMAINS = 256
         private const val DNS_CACHE_TTL_MS = 60_000L
         private const val DOMAIN_LOG_THROTTLE_MS = 30_000L
 

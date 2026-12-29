@@ -50,7 +50,14 @@ class BlockLogRepositoryImpl @Inject constructor(
     }
 
     override fun getDailyCounts(lastDays: Int): Flow<List<BlockLogRepository.DailyCount>> {
-        val startTime = System.currentTimeMillis() - lastDays.toLong() * 24 * 60 * 60 * 1000
+        val safeDays = lastDays.coerceAtLeast(1)
+        val startTime = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, -(safeDays - 1))
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
         return blockLogDao.getDailyCounts(startTime).map { rows ->
             rows.map { BlockLogRepository.DailyCount(it.day, it.count) }
         }

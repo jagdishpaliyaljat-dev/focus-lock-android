@@ -3,29 +3,34 @@ package com.focuslock.presentation.ui.lockscreen
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.focuslock.presentation.ui.theme.FocusLockTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class LockOverlayActivity : ComponentActivity() {
 
+    private val reasonState = mutableStateOf("This app is blocked by your focus rule.")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val reason = intent.getStringExtra(EXTRA_REASON) ?: "This app is blocked by your focus rule."
-        val blockedPackage = intent.getStringExtra(EXTRA_BLOCKED_PACKAGE)
+        reasonState.value = intent.getStringExtra(EXTRA_REASON) ?: "This app is blocked by your focus rule."
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                goHome()
+            }
+        })
 
         setContent {
             FocusLockTheme {
                 LockScreen(
-                    reason = reason,
+                    reason = reasonState.value,
                     streakDays = 0,
                     nextUnlock = "See Settings",
                     onGoBack = { goHome() }
@@ -36,14 +41,8 @@ class LockOverlayActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Keep latest block reason; simplest is to recreate.
         setIntent(intent)
-        recreate()
-    }
-
-    @Deprecated("Back should not dismiss lock")
-    override fun onBackPressed() {
-        goHome()
+        reasonState.value = intent.getStringExtra(EXTRA_REASON) ?: "This app is blocked by your focus rule."
     }
 
     private fun goHome() {

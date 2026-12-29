@@ -11,7 +11,7 @@ import javax.inject.Inject
 @HiltAndroidApp
 class FocusLockApp : Application() {
 
-    @Inject lateinit var blockingStateStore: BlockingStateStore
+    @Inject lateinit var blockingStateStore: dagger.Lazy<BlockingStateStore>
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -29,6 +29,6 @@ class FocusLockApp : Application() {
         }
 
         // Start in-memory rule snapshot for fast blocking decisions.
-        blockingStateStore.start()
+        blockingStateStore.get().start()
     }
 }

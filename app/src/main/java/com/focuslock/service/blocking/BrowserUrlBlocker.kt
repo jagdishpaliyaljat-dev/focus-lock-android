@@ -126,6 +126,7 @@ object BrowserUrlBlocker {
             .substringBefore("/")
             .substringBefore("?")
             .substringBefore("#")
+            .substringAfterLast("@")
             .substringBefore(":")
             .removePrefix("www.")
             .removeSuffix(".")

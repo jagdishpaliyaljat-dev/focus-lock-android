@@ -33,7 +33,7 @@ class UsageLimitChecker @Inject constructor(
 
     private fun getUsageMap(): Map<String, Long> {
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (nowElapsed - cachedAtElapsed < CACHE_TTL_MS && cachedUsageMs.isNotEmpty()) {
+        if (cachedAtElapsed != 0L && nowElapsed - cachedAtElapsed < CACHE_TTL_MS) {
             return cachedUsageMs
         }
         val map = queryTodayUsage()

@@ -1,7 +1,6 @@
 package com.focuslock.di
 
 import android.content.Context
-import androidx.room.Room
 import com.focuslock.data.local.AppDatabase
 import com.focuslock.data.local.dao.BlockLogDao
 import com.focuslock.data.local.dao.PendingRuleChangeDao
@@ -26,16 +25,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideDatabase(@ApplicationContext context: Context): AppDatabase {
-        return Room.databaseBuilder(
-            context,
-            AppDatabase::class.java,
-            "focus_lock.db"
-        )
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
-            .fallbackToDestructiveMigration()
-            .build()
-    }
+    fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
+        AppDatabase.getInstance(context)
 
     @Provides
     @Singleton

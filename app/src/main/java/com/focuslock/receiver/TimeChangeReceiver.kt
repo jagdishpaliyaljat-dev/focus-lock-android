@@ -12,6 +12,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -28,15 +29,30 @@ class TimeChangeReceiver : BroadcastReceiver() {
             val pending = goAsync()
             CoroutineScope(Dispatchers.Default).launch {
                 try {
-                    trustedTimeManager.anchorNow()
-                    blockLogRepository.logBlock(
-                        BlockLog(ruleId = null, type = BlockType.TIME_CHANGE_DETECTED, targetPackage = null, targetDomain = null)
-                    )
-                    val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        putExtra(LockOverlayActivity.EXTRA_REASON, "Time/timezone change detected. Focus Lock is protecting your rules.")
+                    withTimeoutOrNull(8_000L) {
+                        // Compare against previous monotonic anchor BEFORE re-anchoring so manipulation is recorded.
+                        val tampered = runCatching { trustedTimeManager.checkForTamper() }.getOrDefault(false)
+                        if (tampered) {
+                            Timber.w("Clock manipulation confirmed against monotonic anchor")
+                        }
+                        blockLogRepository.logBlock(
+                            BlockLog(
+                                ruleId = null,
+                                type = BlockType.TIME_CHANGE_DETECTED,
+                                targetPackage = null,
+                                targetDomain = null
+                            )
+                        )
+                        val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            putExtra(
+                                LockOverlayActivity.EXTRA_REASON,
+                                "Time/timezone change detected. Focus Lock is protecting your rules."
+                            )
+                        }
+                        runCatching { context.startActivity(lockIntent) }
+                            .onFailure { Timber.w(it, "Could not launch LockOverlayActivity from background") }
                     }
-                    context.startActivity(lockIntent)
                 } catch (t: Throwable) {
                     Timber.e(t, "Failed handling time change")
                 } finally {

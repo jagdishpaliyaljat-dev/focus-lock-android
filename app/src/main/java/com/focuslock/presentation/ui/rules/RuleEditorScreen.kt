@@ -84,6 +84,8 @@ fun RuleEditorScreen(
     ruleId: String?,
     pickedApps: List<String>? = null,
     pickedLocation: Triple<Double, Double, Int>? = null,
+    onPickedAppsConsumed: () -> Unit = {},
+    onPickedLocationConsumed: () -> Unit = {},
     onPickApps: (List<String>) -> Unit = {},
     onPickLocation: (lat: Double, lng: Double, radius: Int) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
@@ -91,16 +93,37 @@ fun RuleEditorScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var pickingStartTime by remember { mutableStateOf(false) }
     var pickingEndTime by remember { mutableStateOf(false) }
     var domainInput by rememberSaveable(ruleId) { mutableStateOf("") }
     var keywordInput by rememberSaveable(ruleId) { mutableStateOf("") }
     var packageInput by rememberSaveable(ruleId) { mutableStateOf("") }
+    var resumeTick by remember { mutableStateOf(0) }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(ruleId) { viewModel.load(ruleId) }
-    LaunchedEffect(pickedApps) { if (pickedApps != null) viewModel.setBlockedApps(pickedApps) }
-    LaunchedEffect(pickedLocation) { pickedLocation?.let { viewModel.setLocation(it.first, it.second, it.third) } }
+    LaunchedEffect(pickedApps) {
+        if (pickedApps != null) {
+            viewModel.setBlockedApps(pickedApps)
+            packageInput = pickedApps.joinToString(", ")
+            onPickedAppsConsumed()
+        }
+    }
+    LaunchedEffect(pickedLocation) {
+        pickedLocation?.let {
+            viewModel.setLocation(it.first, it.second, it.third)
+            onPickedLocationConsumed()
+        }
+    }
     LaunchedEffect(state.saved) { if (state.saved) onBack() }
     LaunchedEffect(state.id) {
         if (state.id != null) {
@@ -110,11 +133,25 @@ fun RuleEditorScreen(
         }
     }
 
+    val labelCache = remember { mutableMapOf<String, String>() }
     val appLabels = remember(state.blockedApps) {
-        state.blockedApps.map { resolveAppLabel(context, it) }
+        state.blockedApps.map { pkg -> labelCache.getOrPut(pkg) { resolveAppLabel(context, pkg) } }
     }
     val hasLocation = (state.latitude.toDoubleOrNull() ?: 0.0) != 0.0 ||
         (state.longitude.toDoubleOrNull() ?: 0.0) != 0.0
+    val locationWarning = remember(resumeTick) {
+        when {
+            !com.focuslock.util.PermissionUtils.isLocationServicesEnabled(context) ->
+                "Device Location (GPS) is OFF — turn it on for place rules to work."
+            com.focuslock.util.PermissionUtils.hasOnlyCoarseLocation(context) ->
+                "Only Approximate location is granted — enable Precise location in Settings for 25m zones."
+            !com.focuslock.util.PermissionUtils.hasFineLocation(context) ->
+                "Precise location permission is missing — grant it on the map or in Settings."
+            !com.focuslock.util.PermissionUtils.hasBackgroundLocation(context) ->
+                "Set location permission to \"Allow all the time\" in Settings so rules trigger in the background."
+            else -> null
+        }
+    }
 
     FocusBackground {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -212,7 +249,7 @@ fun RuleEditorScreen(
                                 )
                                 Text(
                                     text = if (hasLocation) {
-                                        "${"%.5f".format(state.latitude.toDoubleOrNull() ?: 0.0)}, ${"%.5f".format(state.longitude.toDoubleOrNull() ?: 0.0)}"
+                                        String.format(java.util.Locale.US, "%.5f, %.5f", state.latitude.toDoubleOrNull() ?: 0.0, state.longitude.toDoubleOrNull() ?: 0.0)
                                     } else {
                                         "Pick a point on the map."
                                     },
@@ -272,17 +309,6 @@ fun RuleEditorScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = P.muted
                         )
-                        val locationWarning = when {
-                            !com.focuslock.util.PermissionUtils.isLocationServicesEnabled(context) ->
-                                "Device Location (GPS) is OFF — turn it on for place rules to work."
-                            com.focuslock.util.PermissionUtils.hasOnlyCoarseLocation(context) ->
-                                "Only Approximate location is granted — enable Precise location in Settings for 25m zones."
-                            !com.focuslock.util.PermissionUtils.hasFineLocation(context) ->
-                                "Precise location permission is missing — grant it on the map or in Settings."
-                            !com.focuslock.util.PermissionUtils.hasBackgroundLocation(context) ->
-                                "Set location permission to \"Allow all the time\" in Settings so rules trigger in the background."
-                            else -> null
-                        }
                         if (locationWarning != null) {
                             Spacer(Modifier.height(10.dp))
                             Notice(text = locationWarning, tone = NoticeTone.Warm)
@@ -825,5 +851,5 @@ private fun resolveAppLabel(context: Context, packageName: String): String {
 private fun formatMinutes(minuteOfDay: Int): String {
     val h = minuteOfDay / 60
     val m = minuteOfDay % 60
-    return String.format("%02d:%02d", h, m)
+    return String.format(java.util.Locale.US, "%02d:%02d", h, m)
 }

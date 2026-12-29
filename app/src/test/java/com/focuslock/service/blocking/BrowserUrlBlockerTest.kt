@@ -94,4 +94,29 @@ class BrowserUrlBlockerTest {
             )
         )
     }
+
+    @Test
+    fun blocksUserinfoSpoofedUrls() {
+        assertEquals(
+            "Adult content shield",
+            BrowserUrlBlocker.detectBlockedUrl(
+                candidateTexts = listOf("https://ncert.nic.in@pornhub.com/video"),
+                blockedDomains = emptySet(),
+                blockedKeywords = emptySet(),
+                allowlistMode = true,
+                allowedDomains = BrowserUrlBlocker.DEFAULT_STUDY_ALLOWLIST,
+                blockBypassPages = true
+            )
+        )
+        assertNotNull(
+            BrowserUrlBlocker.detectBlockedUrl(
+                candidateTexts = listOf("https://ncert.nic.in@instagram.com/reels"),
+                blockedDomains = setOf("instagram.com"),
+                blockedKeywords = emptySet(),
+                allowlistMode = true,
+                allowedDomains = BrowserUrlBlocker.DEFAULT_STUDY_ALLOWLIST,
+                blockBypassPages = true
+            )
+        )
+    }
 }

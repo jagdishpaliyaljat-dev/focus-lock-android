@@ -31,6 +31,7 @@ class GeofenceManager @Inject constructor(
     private val lock = Any()
     private val registeredIds = mutableSetOf<String>()
 
+    @android.annotation.SuppressLint("MissingPermission")
     fun registerRules(rules: List<Rule>) {
         val eligible = rules.filter {
             it.isEnabled &&

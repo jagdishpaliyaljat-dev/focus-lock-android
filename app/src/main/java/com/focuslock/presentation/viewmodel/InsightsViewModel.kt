@@ -112,31 +112,26 @@ class InsightsViewModel @Inject constructor(
         val hourly: List<BlockLogRepository.HourlyCount>
     )
 
-    private val metaFlow = combine(
-        combine(pomodoroRunning, pomodoroSecondsLeft, pomodoroMode) { r, s, m -> Triple(r, s, m) },
-        selectedRangeDays,
-        studySessions
-    ) { pomo, selectedRange, sessions ->
-        Triple(pomo, selectedRange, sessions)
-    }
+    private val pomodoroFlow = combine(
+        pomodoroRunning,
+        pomodoroSecondsLeft,
+        pomodoroMode
+    ) { r, s, m -> Triple(r, s, m) }
 
-    val uiState: StateFlow<InsightsUiState> = combine(
+    private val statsStateFlow = combine(
         baseStats,
         rangeData,
         recentBlocks,
-        metaFlow
-    ) { base, range, recent, meta ->
-        val (pomodoro, selectedRange, sessions) = meta
-        val (running, secondsLeft, mode) = pomodoro
-
-        val dayFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-        val shortFormatter = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
+        selectedRangeDays,
+        studySessions
+    ) { base, range, recent, selectedRange, sessions ->
+        val shortFormatter = SHORT_DAY_FORMATTER.withLocale(Locale.getDefault())
         val countsByDay = range.daily.associate { it.day to it.count }
         val days = (range.days - 1 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
 
         val chartData = days.map { d ->
             val label = d.format(shortFormatter).take(3)
-            val key = d.format(dayFormatter)
+            val key = d.format(DAY_FORMATTER)
             label to (countsByDay[key] ?: 0)
         }
 
@@ -200,7 +195,15 @@ class InsightsViewModel @Inject constructor(
             },
             studyMinutesWeek = recentStudy.sumOf { it.minutes },
             studyBySubject = bySubject,
-            studySessions = sessions,
+            studySessions = sessions
+        )
+    }
+
+    val uiState: StateFlow<InsightsUiState> = combine(
+        statsStateFlow,
+        pomodoroFlow
+    ) { stats, (running, secondsLeft, mode) ->
+        stats.copy(
             pomodoroRunning = running,
             pomodoroSecondsLeft = secondsLeft,
             pomodoroMode = mode
@@ -229,7 +232,6 @@ class InsightsViewModel @Inject constructor(
 
     private fun refreshBaseStats() {
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
             val startOfWeek = startOfWeekMillis()
             val startOfPrevWeek = startOfWeek - 7L * 24 * 60 * 60 * 1000
             baseStats.value = BaseStats(
@@ -239,8 +241,6 @@ class InsightsViewModel @Inject constructor(
                 blockedPrevWeek = runCatching { blockLogRepository.countInRange(startOfPrevWeek, startOfWeek) }.getOrDefault(0),
                 totalBlocked = runCatching { blockLogRepository.countTotal() }.getOrDefault(0)
             )
-            // keep now referenced to avoid lint in some setups
-            @Suppress("UNUSED_EXPRESSION") now
         }
     }
 
@@ -275,21 +275,22 @@ class InsightsViewModel @Inject constructor(
     }
 
     private fun computeStreak(days: List<LocalDate>, countsByDay: Map<String, Int>): Int {
-        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        if (days.isEmpty()) return 0
+        val reversed = days.reversed()
+        val startIndex = if ((countsByDay[reversed.first().format(DAY_FORMATTER)] ?: 0) > 0) 0 else 1
         var streak = 0
-        for (d in days.reversed()) {
-            val count = countsByDay[d.format(fmt)] ?: 0
+        for (i in startIndex until reversed.size) {
+            val count = countsByDay[reversed[i].format(DAY_FORMATTER)] ?: 0
             if (count > 0) streak++ else break
         }
         return streak
     }
 
     private fun computeBestStreak(days: List<LocalDate>, countsByDay: Map<String, Int>): Int {
-        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         var best = 0
         var current = 0
         for (d in days) {
-            val count = countsByDay[d.format(fmt)] ?: 0
+            val count = countsByDay[d.format(DAY_FORMATTER)] ?: 0
             if (count > 0) {
                 current++
                 if (current > best) best = current
@@ -352,5 +353,10 @@ class InsightsViewModel @Inject constructor(
             h == 12 -> "12p"
             else -> "${h - 12}p"
         }
+    }
+
+    companion object {
+        private val DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+        private val SHORT_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE", Locale.US)
     }
 }

@@ -45,16 +45,44 @@ object DnsPacket {
             }
             pos++
             if (pos + len > length) return null
-            labels.add(String(packet, pos, len))
+            labels.add(String(packet, pos, len, Charsets.US_ASCII))
             pos += len
             if (!jumped) buffer.position(pos)
         }
         return null
     }
 
+    /** Returns the end offset of the DNS question section (12 + QNAME + QTYPE + QCLASS), or null if malformed. */
+    private fun findQuestionEnd(packet: ByteArray, length: Int): Int? {
+        if (length < 12) return null
+        val qdCount = ((packet[4].toInt() and 0xFF) shl 8) or (packet[5].toInt() and 0xFF)
+        var pos = 12
+        repeat(qdCount) {
+            var safety = 0
+            while (pos < length && safety++ < 128) {
+                val len = packet[pos].toInt() and 0xFF
+                if (len == 0) {
+                    pos++
+                    break
+                }
+                if ((len and 0xC0) == 0xC0) {
+                    if (pos + 1 >= length) return null
+                    pos += 2
+                    break
+                }
+                pos += 1 + len
+            }
+            if (pos + 4 > length) return null
+            pos += 4 // QTYPE + QCLASS
+        }
+        return pos
+    }
+
     fun buildNxDomainResponse(query: ByteArray, queryLength: Int): ByteArray? {
         if (queryLength < 12) return null
-        val out = query.copyOf(queryLength)
+        // Truncate any trailing EDNS0 OPT/additional records since ANCOUNT/NSCOUNT/ARCOUNT are zeroed.
+        val outLen = findQuestionEnd(query, queryLength) ?: queryLength
+        val out = query.copyOf(outLen)
         // Set QR=1, opcode same, AA=1, RD copied, RA=1, RCODE=3 (NXDOMAIN)
         val rd = (out[2].toInt() and 0x01)
         out[2] = (0x84 or rd).toByte() // 10000100
@@ -68,7 +96,8 @@ object DnsPacket {
 
     fun buildServFailResponse(query: ByteArray, queryLength: Int): ByteArray? {
         if (queryLength < 12) return null
-        val out = query.copyOf(queryLength)
+        val outLen = findQuestionEnd(query, queryLength) ?: queryLength
+        val out = query.copyOf(outLen)
         // Set QR=1, RD copied, RA=1, RCODE=2 (SERVFAIL) so clients retry instead of caching NXDOMAIN
         val rd = (out[2].toInt() and 0x01)
         out[2] = (0x80 or rd).toByte()
@@ -85,35 +114,37 @@ object DnsPacket {
         val ipParts = ipv4.split(".").mapNotNull { it.toIntOrNull() }
         if (ipParts.size != 4) return null
 
-        val header = ByteArray(12)
+        val questionEnd = findQuestionEnd(query, queryLength) ?: queryLength
+        val questionLen = questionEnd - 12
+        val answerLen = 16
+        val out = ByteArray(12 + questionLen + answerLen)
         val qid = q.transactionId
-        header[0] = ((qid shr 8) and 0xFF).toByte()
-        header[1] = (qid and 0xFF).toByte()
+        out[0] = ((qid shr 8) and 0xFF).toByte()
+        out[1] = (qid and 0xFF).toByte()
         val rd = (query[2].toInt() and 0x01)
-        header[2] = (0x80 or rd).toByte() // QR=1, RD preserved
-        header[3] = 0x80.toByte() // RA=1, RCODE=0
-        header[4] = 0; header[5] = 1 // QDCOUNT
-        header[6] = 0; header[7] = 1 // ANCOUNT
-        header[8] = 0; header[9] = 0
-        header[10] = 0; header[11] = 0
+        out[2] = (0x80 or rd).toByte() // QR=1, RD preserved
+        out[3] = 0x80.toByte() // RA=1, RCODE=0
+        out[4] = 0; out[5] = 1 // QDCOUNT
+        out[6] = 0; out[7] = 1 // ANCOUNT
+        // NSCOUNT/ARCOUNT already 0
 
-        val question = query.copyOfRange(12, queryLength)
-        val answer = ByteArray(2 + 2 + 2 + 4 + 2 + 4)
+        System.arraycopy(query, 12, out, 12, questionLen)
+        val ansOffset = 12 + questionLen
         // name pointer to offset 12
-        answer[0] = 0xC0.toByte(); answer[1] = 0x0C
+        out[ansOffset] = 0xC0.toByte(); out[ansOffset + 1] = 0x0C
         // type A
-        answer[2] = 0; answer[3] = 1
+        out[ansOffset + 2] = 0; out[ansOffset + 3] = 1
         // class IN
-        answer[4] = 0; answer[5] = 1
+        out[ansOffset + 4] = 0; out[ansOffset + 5] = 1
         // ttl 300
-        answer[6] = 0; answer[7] = 0; answer[8] = 0x01; answer[9] = 0x2C
+        out[ansOffset + 6] = 0; out[ansOffset + 7] = 0; out[ansOffset + 8] = 0x01; out[ansOffset + 9] = 0x2C
         // rdlength 4
-        answer[10] = 0; answer[11] = 4
-        answer[12] = ipParts[0].toByte()
-        answer[13] = ipParts[1].toByte()
-        answer[14] = ipParts[2].toByte()
-        answer[15] = ipParts[3].toByte()
+        out[ansOffset + 10] = 0; out[ansOffset + 11] = 4
+        out[ansOffset + 12] = ipParts[0].toByte()
+        out[ansOffset + 13] = ipParts[1].toByte()
+        out[ansOffset + 14] = ipParts[2].toByte()
+        out[ansOffset + 15] = ipParts[3].toByte()
 
-        return header + question + answer
+        return out
     }
 }

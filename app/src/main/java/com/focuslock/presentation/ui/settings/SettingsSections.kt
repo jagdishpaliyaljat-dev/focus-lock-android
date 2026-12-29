@@ -586,6 +586,14 @@ fun UninstallProtectionCard(
     }
 }
 
+private val POPULAR_LIMIT_APPS = listOf(
+    "Instagram" to "com.instagram.android",
+    "YouTube" to "com.google.android.youtube",
+    "Facebook" to "com.facebook.katana",
+    "Snapchat" to "com.snapchat.android",
+    "Reddit" to "com.reddit.frontpage"
+)
+
 /** Compact daily time cap and launch-count quota selector for distracting apps. */
 @Composable
 fun DailyLimitsCard(
@@ -594,15 +602,8 @@ fun DailyLimitsCard(
     dailyLaunchLimits: Map<String, Int> = emptyMap(),
     onSetLaunchLimit: (packageName: String, launches: Int?) -> Unit = { _, _ -> }
 ) {
-    val popularApps = listOf(
-        "Instagram" to "com.instagram.android",
-        "YouTube" to "com.google.android.youtube",
-        "Facebook" to "com.facebook.katana",
-        "Snapchat" to "com.snapchat.android",
-        "Reddit" to "com.reddit.frontpage"
-    )
     FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
-        popularApps.forEachIndexed { idx, (label, pkg) ->
+        POPULAR_LIMIT_APPS.forEachIndexed { idx, (label, pkg) ->
             val currentCap = dailyLimits[pkg]
             val currentOpens = dailyLaunchLimits[pkg]
             if (idx > 0) Hairline(modifier = Modifier.padding(vertical = 10.dp))

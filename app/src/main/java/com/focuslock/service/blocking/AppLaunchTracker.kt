@@ -2,8 +2,6 @@ package com.focuslock.service.blocking
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -73,8 +71,13 @@ class AppLaunchTracker @Inject constructor(
         private const val KEY_DAY = "day_key"
         private const val COUNT_PREFIX = "cnt:"
 
-        internal fun dayKey(epochMs: Long): String =
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMs))
+        internal fun dayKey(epochMs: Long): String {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = epochMs }
+            val y = cal.get(java.util.Calendar.YEAR)
+            val m = cal.get(java.util.Calendar.MONTH) + 1
+            val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+            return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
+        }
 
         internal fun isQuotaReached(currentCount: Int, limit: Int): Boolean =
             limit > 0 && currentCount >= limit

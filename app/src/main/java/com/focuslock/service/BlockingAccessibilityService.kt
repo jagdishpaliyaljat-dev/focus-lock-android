@@ -46,8 +46,10 @@ class BlockingAccessibilityService : AccessibilityService() {
 
     @Volatile private var lastBlockedPackage: String? = null
     @Volatile private var lastBlockedAt: Long = 0L
+    @Volatile private var lastForegroundPackage: String? = null
     @Volatile private var lastStateRefreshAt: Long = 0L
     @Volatile private var lastContentInspectAt: Long = 0L
+    @Volatile private var lastTamperInspectAt: Long = 0L
     @Volatile private var lastShortFormBounceAt: Long = 0L
     @Volatile private var lastUrlBounceAt: Long = 0L
     @Volatile private var lastSplitBounceAt: Long = 0L
@@ -90,8 +92,13 @@ class BlockingAccessibilityService : AccessibilityService() {
         if (packageName == this.packageName) return
         if (isIgnoredPackage(packageName)) return
 
-        val isWindowTransition = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
-                eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        val isWindowStateChanged = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val isWindowTransition = isWindowStateChanged || eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        val isNewForegroundApp = isWindowStateChanged && packageName != lastForegroundPackage
+        if (isWindowStateChanged) {
+            lastForegroundPackage = packageName
+        }
+
         val now = SystemClock.elapsedRealtime()
         val prefs = blockingStateStore.focusModePrefs
         val studyOrFocusActive = blockingStateStore.isStudyOrFocusActive()
@@ -102,13 +109,20 @@ class BlockingAccessibilityService : AccessibilityService() {
         val isSettings = TamperScreenDetector.isSettingsPackage(packageName)
         val isOemSecurity = TamperScreenDetector.isOemSecurityPackage(packageName)
         val isInstaller = TamperScreenDetector.isInstallerPackage(packageName)
+        val isTamperSensitivePkg = isSettings || isOemSecurity || isInstaller
         val isShortFormApp = shortFormEnforced && ShortFormBlocker.isSupportedPackage(packageName)
         val isBrowser = BrowserUrlBlocker.isBrowserOrWebViewPackage(packageName)
 
         if (!isWindowTransition) {
-            if (!isSettings && !isOemSecurity && !isInstaller && !isShortFormApp && !isBrowser) return
-            if (now - lastContentInspectAt < CONTENT_INSPECT_THROTTLE_MS) return
-            lastContentInspectAt = now
+            if (!isTamperSensitivePkg && !isShortFormApp && !isBrowser) return
+            // Separate tamper throttle so switching from a browser to Settings never skips tamper checks.
+            if (isTamperSensitivePkg) {
+                if (now - lastTamperInspectAt < TAMPER_INSPECT_THROTTLE_MS) return
+                lastTamperInspectAt = now
+            } else {
+                if (now - lastContentInspectAt < CONTENT_INSPECT_THROTTLE_MS) return
+                lastContentInspectAt = now
+            }
         }
 
         refreshStateIfStale()
@@ -175,7 +189,8 @@ class BlockingAccessibilityService : AccessibilityService() {
         }
 
         // 3. Daily usage limit & daily app launch count quota enforcement.
-        if (isWindowTransition && prefs.dailyLaunchLimits.containsKey(packageName)) {
+        // Only increment launch counter on a true foreground app switch (not shade/keyboard window events).
+        if (isNewForegroundApp && prefs.dailyLaunchLimits.containsKey(packageName)) {
             if (appLaunchTracker.recordAndCheckExceeded(packageName, prefs.dailyLaunchLimits)) {
                 bouncePackage(packageName, BlockType.DAILY_LIMIT_REACHED, "Daily open limit reached")
                 return
@@ -188,7 +203,7 @@ class BlockingAccessibilityService : AccessibilityService() {
                 return
             }
             // Mindful breathing pause before entering a time-limited app.
-            if (isWindowTransition && prefs.mindfulPauseEnabled &&
+            if (isNewForegroundApp && prefs.mindfulPauseEnabled &&
                 mindfulPauseManager.shouldShowPause(packageName, now)
             ) {
                 launchMindfulPause(packageName, prefs.mindfulPauseSeconds)
@@ -200,13 +215,10 @@ class BlockingAccessibilityService : AccessibilityService() {
         if (isBrowser && now - lastUrlBounceAt >= SHORT_FORM_COOLDOWN_MS) {
             val urls = collectUrlBarTexts(maxNodes = MAX_URL_NODES)
             if (urls.isNotEmpty()) {
-                val activeRules = blockingStateStore.snapshotRules().filter { it.isEnabled }
-                val blockedDomains = activeRules.flatMapTo(mutableSetOf()) { it.blockedDomains }
-                val blockedKeywords = activeRules.flatMapTo(mutableSetOf()) { it.blockedKeywords }
                 val reason = BrowserUrlBlocker.detectBlockedUrl(
                     candidateTexts = urls,
-                    blockedDomains = blockedDomains,
-                    blockedKeywords = blockedKeywords,
+                    blockedDomains = blockingStateStore.snapshotBlockedDomains(),
+                    blockedKeywords = blockingStateStore.snapshotBlockedKeywords(),
                     allowlistMode = prefs.websiteAllowlistEnabled,
                     allowedDomains = prefs.allowedWebsites,
                     blockBypassPages = uninstallProtectionActive || prefs.vpnBypassGuardEnabled
@@ -283,19 +295,19 @@ class BlockingAccessibilityService : AccessibilityService() {
     private fun collectVisibleTexts(maxNodes: Int): List<String> {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
         val result = ArrayList<String>(24)
-        val stack = ArrayDeque<AccessibilityNodeInfo>()
-        stack.add(root)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
         var visited = 0
         try {
-            while (stack.isNotEmpty() && visited < maxNodes) {
-                val node = stack.removeLast()
+            while (queue.isNotEmpty() && visited < maxNodes) {
+                val node = queue.removeFirst()
                 visited++
                 node.text?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
                 node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
                 for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let(stack::add)
+                    node.getChild(i)?.let(queue::addLast)
                 }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && node !== root) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     @Suppress("DEPRECATION")
                     runCatching { node.recycle() }
                 }
@@ -304,12 +316,9 @@ class BlockingAccessibilityService : AccessibilityService() {
             // Window may vanish mid-traversal.
         } finally {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                while (stack.isNotEmpty()) {
-                    val leftover = stack.removeLast()
-                    if (leftover !== root) {
-                        @Suppress("DEPRECATION")
-                        runCatching { leftover.recycle() }
-                    }
+                while (queue.isNotEmpty()) {
+                    @Suppress("DEPRECATION")
+                    runCatching { queue.removeFirst().recycle() }
                 }
             }
         }
@@ -319,18 +328,18 @@ class BlockingAccessibilityService : AccessibilityService() {
     private fun collectViewIds(maxNodes: Int): List<String> {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
         val result = ArrayList<String>(32)
-        val stack = ArrayDeque<AccessibilityNodeInfo>()
-        stack.add(root)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
         var visited = 0
         try {
-            while (stack.isNotEmpty() && visited < maxNodes) {
-                val node = stack.removeLast()
+            while (queue.isNotEmpty() && visited < maxNodes) {
+                val node = queue.removeFirst()
                 visited++
                 node.viewIdResourceName?.let(result::add)
                 for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let(stack::add)
+                    node.getChild(i)?.let(queue::addLast)
                 }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && node !== root) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     @Suppress("DEPRECATION")
                     runCatching { node.recycle() }
                 }
@@ -339,12 +348,9 @@ class BlockingAccessibilityService : AccessibilityService() {
             // Window may vanish mid-traversal.
         } finally {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                while (stack.isNotEmpty()) {
-                    val leftover = stack.removeLast()
-                    if (leftover !== root) {
-                        @Suppress("DEPRECATION")
-                        runCatching { leftover.recycle() }
-                    }
+                while (queue.isNotEmpty()) {
+                    @Suppress("DEPRECATION")
+                    runCatching { queue.removeFirst().recycle() }
                 }
             }
         }
@@ -380,12 +386,16 @@ class BlockingAccessibilityService : AccessibilityService() {
 
     private fun findBlockedMultiWindowPackage(): String? {
         val visibleWindows = runCatching { windows }.getOrNull() ?: return null
-        val appWindows = visibleWindows.filter {
-            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+        var appWindowCount = 0
+        for (window in visibleWindows) {
+            if (window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                appWindowCount++
+            }
         }
         // Only inspect when 2+ application windows exist simultaneously (split-screen, pop-up view, PiP).
-        if (appWindows.size < 2) return null
-        for (window in appWindows) {
+        if (appWindowCount < 2) return null
+        for (window in visibleWindows) {
+            if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = runCatching { window.root }.getOrNull() ?: continue
             val pkg = root.packageName?.toString()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -403,20 +413,20 @@ class BlockingAccessibilityService : AccessibilityService() {
     private fun collectUrlBarTexts(maxNodes: Int): List<String> {
         val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
         val result = ArrayList<String>(6)
-        val stack = ArrayDeque<AccessibilityNodeInfo>()
-        stack.add(root)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
         var visited = 0
         try {
-            while (stack.isNotEmpty() && visited < maxNodes) {
-                val node = stack.removeLast()
+            while (queue.isNotEmpty() && visited < maxNodes) {
+                val node = queue.removeFirst()
                 visited++
                 if (BrowserUrlBlocker.isUrlBarViewId(node.viewIdResourceName)) {
                     node.text?.toString()?.takeIf { it.isNotBlank() }?.let(result::add)
                 }
                 for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let(stack::add)
+                    node.getChild(i)?.let(queue::addLast)
                 }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && node !== root) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     @Suppress("DEPRECATION")
                     runCatching { node.recycle() }
                 }
@@ -425,12 +435,9 @@ class BlockingAccessibilityService : AccessibilityService() {
             // Window may vanish mid-traversal.
         } finally {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                while (stack.isNotEmpty()) {
-                    val leftover = stack.removeLast()
-                    if (leftover !== root) {
-                        @Suppress("DEPRECATION")
-                        runCatching { leftover.recycle() }
-                    }
+                while (queue.isNotEmpty()) {
+                    @Suppress("DEPRECATION")
+                    runCatching { queue.removeFirst().recycle() }
                 }
             }
         }
@@ -440,6 +447,7 @@ class BlockingAccessibilityService : AccessibilityService() {
     companion object {
         private const val BLOCK_COOLDOWN_MS = 1_500L
         private const val CONTENT_INSPECT_THROTTLE_MS = 400L
+        private const val TAMPER_INSPECT_THROTTLE_MS = 250L
         private const val SHORT_FORM_COOLDOWN_MS = 1_200L
         private const val MAX_SETTINGS_NODES = 80
         private const val MAX_SHORT_FORM_NODES = 120

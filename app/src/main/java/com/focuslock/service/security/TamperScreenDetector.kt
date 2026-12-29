@@ -65,6 +65,48 @@ object TamperScreenDetector {
     fun isSettingsPackage(packageName: String): Boolean =
         packageName == "com.android.settings" || packageName.endsWith(".settings")
 
+    private val HARD_TAMPER_ACTIONS = listOf(
+        "uninstall", "force stop", "clear storage", "clear data",
+        "device admin", "deactivate", "developer options", "automatic date",
+        "private dns", "sleeping apps", "deep sleeping", "put unused apps to sleep",
+        "disconnect vpn", "always-on vpn", "usb debugging", "use focus lock",
+        "turn off", "remove permission"
+    )
+
+    private val BATTERY_KEYWORDS = listOf(
+        "battery optimization", "battery usage", "optimize battery", "unrestricted",
+        "allow background activity", "don't optimize", "no restrictions",
+        "battery saver", "background power"
+    )
+
+    private val UNINSTALL_KEYWORDS = listOf(
+        "uninstall", "remove this app", "delete this app", "do you want to delete", "deactivate"
+    )
+
+    private val UPDATE_KEYWORDS = listOf(
+        "update", "updating", "install", "installing", "installed",
+        "app not installed", "conflict", "open", "done"
+    )
+
+    private val GLOBAL_BYPASS_KEYWORDS = listOf(
+        "private dns", "private dns provider hostname", "secure dns",
+        "sleeping apps", "deep sleeping apps", "put unused apps to sleep",
+        "background usage limits", "easy mode", "safe mode", "modes and routines"
+    )
+
+    private val TAMPER_ACTIONS = listOf(
+        "force stop", "uninstall", "clear storage", "clear data",
+        "deactivate", "turn off", "use focus lock", "disable", "app info",
+        "put to sleep", "remove permission"
+    )
+
+    private val GLOBAL_TAMPER_KEYWORDS = listOf(
+        "device admin apps", "device administrators",
+        "set time automatically", "automatic date & time", "automatic date and time",
+        "developer options", "usb debugging", "disconnect vpn", "always-on vpn",
+        "block connections without vpn"
+    )
+
     /**
      * Allows users to configure Battery Optimization / Unrestricted background usage
      * without being bounced back by anti-tamper protection.
@@ -73,22 +115,12 @@ object TamperScreenDetector {
         val cls = className?.lowercase().orEmpty()
         val combined = visibleTexts.joinToString(" ").lowercase()
 
-        val hasHardTamperAction = listOf(
-            "uninstall", "force stop", "clear storage", "clear data",
-            "device admin", "deactivate", "developer options", "automatic date",
-            "private dns", "sleeping apps", "deep sleeping", "put unused apps to sleep"
-        ).any { combined.contains(it) }
-        if (hasHardTamperAction) return false
+        if (HARD_TAMPER_ACTIONS.any { combined.contains(it) }) return false
 
         if (cls.contains("battery") || cls.contains("power") || cls.contains("autostart")) {
             return true
         }
-        val batteryKeywords = listOf(
-            "battery optimization", "battery usage", "optimize battery", "unrestricted",
-            "allow background activity", "don't optimize", "no restrictions",
-            "battery saver", "background power"
-        )
-        return batteryKeywords.any { combined.contains(it) }
+        return BATTERY_KEYWORDS.any { combined.contains(it) }
     }
 
     /**
@@ -101,10 +133,7 @@ object TamperScreenDetector {
         val combined = visibleTexts.joinToString(" ").lowercase()
 
         if (cls.contains("uninstall")) return false
-        val uninstallKeywords = listOf(
-            "uninstall", "remove this app", "delete this app", "do you want to delete", "deactivate"
-        )
-        if (uninstallKeywords.any { combined.contains(it) }) return false
+        if (UNINSTALL_KEYWORDS.any { combined.contains(it) }) return false
 
         val isStagingLoader = cls.contains("installstaging") ||
             cls.contains("installstart") ||
@@ -115,11 +144,7 @@ object TamperScreenDetector {
         val mentionsFocusLock = combined.contains("focus lock") || combined.contains("com.focuslock")
         if (!mentionsFocusLock) return false
 
-        val updateKeywords = listOf(
-            "update", "updating", "install", "installing", "installed",
-            "app not installed", "conflict", "open", "done"
-        )
-        return updateKeywords.any { combined.contains(it) }
+        return UPDATE_KEYWORDS.any { combined.contains(it) }
     }
 
     /**
@@ -128,12 +153,10 @@ object TamperScreenDetector {
      * disable flow, Private DNS, Date & Time, Developer Options, or Samsung Device Care kill lists).
      */
     fun isSensitiveSettingsScreen(className: String?, visibleTexts: List<String>): Boolean {
-        if (isBatterySettingsScreen(className, visibleTexts)) return false
-
         val cls = className?.lowercase().orEmpty()
         val combined = visibleTexts.joinToString(" ").lowercase()
 
-        // Always guard explicit tamper-prone Settings activities by class name.
+        // Always guard explicit tamper-prone Settings activities by class name before battery exemption.
         if (cls.contains("deviceadmin") ||
             cls.contains("installedappdetails") ||
             cls.contains("manageapplications") ||
@@ -151,30 +174,16 @@ object TamperScreenDetector {
             return true
         }
 
+        if (isBatterySettingsScreen(className, visibleTexts)) return false
+
         // Global bypass-prone screens even if Focus Lock text isn't visible.
-        val globalBypassKeywords = listOf(
-            "private dns", "private dns provider hostname", "secure dns",
-            "sleeping apps", "deep sleeping apps", "put unused apps to sleep",
-            "background usage limits", "easy mode", "safe mode", "modes and routines"
-        )
-        if (globalBypassKeywords.any { combined.contains(it) }) return true
+        if (GLOBAL_BYPASS_KEYWORDS.any { combined.contains(it) }) return true
 
         val mentionsFocusLock = combined.contains("focus lock") || combined.contains("com.focuslock")
-        if (mentionsFocusLock) {
-            val tamperActions = listOf(
-                "force stop", "uninstall", "clear storage", "clear data",
-                "deactivate", "turn off", "use focus lock", "disable", "app info",
-                "put to sleep", "remove permission"
-            )
-            if (tamperActions.any { combined.contains(it) }) return true
+        if (mentionsFocusLock && TAMPER_ACTIONS.any { combined.contains(it) }) {
+            return true
         }
 
-        val globalTamperKeywords = listOf(
-            "device admin apps", "device administrators",
-            "set time automatically", "automatic date & time", "automatic date and time",
-            "developer options", "usb debugging", "disconnect vpn", "always-on vpn",
-            "block connections without vpn"
-        )
-        return globalTamperKeywords.any { combined.contains(it) }
+        return GLOBAL_TAMPER_KEYWORDS.any { combined.contains(it) }
     }
 }

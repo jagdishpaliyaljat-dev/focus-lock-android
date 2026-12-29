@@ -118,12 +118,16 @@ fun MainNavHost(
                 val ruleId = backStackEntry.arguments?.getString("ruleId")?.takeIf { it.isNotBlank() }
                 val pickedApps = backStackEntry.savedStateHandle.get<List<String>>("picked_apps")
                 val pickedLocation = backStackEntry.savedStateHandle.get<Triple<Double, Double, Int>>("picked_location")
-                if (pickedApps != null) backStackEntry.savedStateHandle.remove<List<String>>("picked_apps")
-                if (pickedLocation != null) backStackEntry.savedStateHandle.remove<Triple<Double, Double, Int>>("picked_location")
                 RuleEditorScreen(
                     ruleId = ruleId,
                     pickedApps = pickedApps,
                     pickedLocation = pickedLocation,
+                    onPickedAppsConsumed = {
+                        backStackEntry.savedStateHandle.remove<List<String>>("picked_apps")
+                    },
+                    onPickedLocationConsumed = {
+                        backStackEntry.savedStateHandle.remove<Triple<Double, Double, Int>>("picked_location")
+                    },
                     onPickApps = { current ->
                         navController.currentBackStackEntry?.savedStateHandle?.set("current_apps", current)
                         navController.navigate(Routes.APP_PICKER)

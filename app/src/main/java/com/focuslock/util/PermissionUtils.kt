@@ -24,7 +24,7 @@ object PermissionUtils {
             val expected = ComponentName(context, BlockingAccessibilityService::class.java).flattenToString()
             enabled.any {
                 val id = it.id
-                id == expected || id.endsWith("/.service.BlockingAccessibilityService") || id.contains(context.packageName)
+                id == expected || (id.startsWith("${context.packageName}/") && id.endsWith("/.service.BlockingAccessibilityService"))
             }
         }.getOrDefault(false)
     }
@@ -33,11 +33,20 @@ object PermissionUtils {
         return try {
             val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
                 ?: return false
-            val mode = appOps.unsafeCheckOpNoThrow(
-                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(),
-                context.packageName
-            )
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    context.packageName
+                )
+            }
             mode == android.app.AppOpsManager.MODE_ALLOWED
         } catch (_: Throwable) {
             false

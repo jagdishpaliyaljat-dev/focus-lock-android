@@ -12,6 +12,7 @@ import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -218,7 +219,7 @@ class SecurityStateStore @Inject constructor(
     suspend fun emergencyUnlockUntilElapsed(): Long = 0L
 
     /** Always emits 0L — emergency unlock bypass has been removed. */
-    val emergencyUnlockUntilFlow: Flow<Long> = context.securityDataStore.data.map { 0L }
+    val emergencyUnlockUntilFlow: Flow<Long> = context.securityDataStore.data.map { 0L }.distinctUntilChanged()
 
     suspend fun isEmergencyUnlockActive(): Boolean = false
 
@@ -274,7 +275,7 @@ class SecurityStateStore @Inject constructor(
             examLockUntilEpochMs = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L,
             pomodoroState = pomoState
         )
-    }
+    }.distinctUntilChanged()
 
     val studySessionsFlow: Flow<List<StudySessionRecord>> = context.securityDataStore.data.map { prefs ->
         val raw = prefs[KEY_STUDY_SESSIONS_JSON]
@@ -283,7 +284,7 @@ class SecurityStateStore @Inject constructor(
         } else {
             runCatching { json.decodeFromString<List<StudySessionRecord>>(raw) }.getOrDefault(emptyList())
         }
-    }
+    }.distinctUntilChanged()
 
     suspend fun setShortFormBlockerEnabled(enabled: Boolean) {
         context.securityDataStore.edit { it[KEY_SHORT_FORM_BLOCKER] = enabled }
@@ -323,9 +324,13 @@ class SecurityStateStore @Inject constructor(
                 .removePrefix("http://")
                 .removePrefix("https://")
                 .substringBefore("/")
+                .substringBefore("?")
+                .substringBefore("#")
+                .substringAfterLast("@")
+                .substringBefore(":")
                 .removePrefix("www.")
                 .removeSuffix(".")
-        }.filter { it.isNotBlank() && it.contains(".") }.toSet()
+        }.filter { it.isNotBlank() && it.contains(".") && !it.contains(" ") }.toSet()
         context.securityDataStore.edit {
             it[KEY_ALLOWED_WEBSITES_JSON] = json.encodeToString(normalized)
         }
@@ -349,7 +354,11 @@ class SecurityStateStore @Inject constructor(
         var finalUntil = requestedUntil
         context.securityDataStore.edit { prefs ->
             val current = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L
-            finalUntil = maxOf(current, requestedUntil)
+            finalUntil = if (PolicyGuard.isExamLockActive(current, nowEpochMs)) {
+                maxOf(current, requestedUntil)
+            } else {
+                requestedUntil
+            }
             prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] = finalUntil
             prefs[KEY_UNINSTALL_PROTECTION_ENABLED] = true
             prefs.remove(KEY_UNINSTALL_UNLOCK_UNTIL_EPOCH)
@@ -435,7 +444,7 @@ class SecurityStateStore @Inject constructor(
             windowStartMinute = (prefs[KEY_UNINSTALL_WINDOW_START_MIN] ?: DEFAULT_UNINSTALL_START_MIN).coerceIn(0, 1439),
             windowEndMinute = (prefs[KEY_UNINSTALL_WINDOW_END_MIN] ?: DEFAULT_UNINSTALL_END_MIN).coerceIn(0, 1439)
         )
-    }
+    }.distinctUntilChanged()
 
     suspend fun setUninstallProtectionEnabled(enabled: Boolean) {
         context.securityDataStore.edit { prefs ->

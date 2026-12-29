@@ -15,7 +15,8 @@ data class RuleSchedule(
     fun isActiveNow(): Boolean {
         val now = java.util.Calendar.getInstance()
         val currentMinute = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
-        return isActiveAt(WeekDay.current(), currentMinute)
+        val day = WeekDay.fromCalendarConstant(now.get(java.util.Calendar.DAY_OF_WEEK))
+        return isActiveAt(day, currentMinute)
     }
 
     /**
@@ -77,6 +78,6 @@ data class RuleSchedule(
         val clamped = minuteOfDay.coerceIn(0, 1439)
         val hour = clamped / 60
         val minute = clamped % 60
-        return String.format("%02d:%02d", hour, minute)
+        return String.format(java.util.Locale.US, "%02d:%02d", hour, minute)
     }
 }

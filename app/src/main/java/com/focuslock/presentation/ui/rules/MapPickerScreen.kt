@@ -392,7 +392,7 @@ fun MapPickerScreen(
                             val accNow = fixAccuracy
                             Text(
                                 text = buildString {
-                                    append("${"%.5f".format(lat)}, ${"%.5f".format(lng)}")
+                                    append(String.format(java.util.Locale.US, "%.5f, %.5f", lat, lng))
                                     accNow?.let { acc ->
                                         append(" · ")
                                         append(LocationStateRefresher.accuracyQualityLabel(acc))
@@ -473,6 +473,10 @@ private class OsmMapController(
     private val accuracyPolygon: Polygon
     private var center = GeoPoint(initialLat, initialLng)
     private var radiusMeters = initialRadius.toDouble()
+    private var lastLat = initialLat
+    private var lastLng = initialLng
+    private var lastRadius = initialRadius
+    private var lastAcc: Float? = null
 
     init {
         configureOsmdroid(context)
@@ -527,6 +531,14 @@ private class OsmMapController(
     }
 
     fun update(lat: Double, lng: Double, radius: Int, accuracyMeters: Float?) {
+        if (lat == lastLat && lng == lastLng && radius == lastRadius && accuracyMeters == lastAcc) {
+            return
+        }
+        lastLat = lat
+        lastLng = lng
+        lastRadius = radius
+        lastAcc = accuracyMeters
+
         center = GeoPoint(lat, lng)
         radiusMeters = radius.toDouble()
         marker.position = center

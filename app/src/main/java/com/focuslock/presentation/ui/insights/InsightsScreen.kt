@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +55,7 @@ import com.focuslock.presentation.viewmodel.TargetStat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.max
 
 private enum class DetailTab { APPS, WEBSITES, RECENT }
@@ -65,10 +65,10 @@ fun InsightsScreen(
     onBack: () -> Unit = {},
     viewModel: InsightsViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var detailTab by remember { mutableStateOf(DetailTab.APPS) }
 
-    val totalRange = uiState.dailyCounts.sumOf { it.second }
+    val totalRange = remember(uiState.dailyCounts) { uiState.dailyCounts.sumOf { it.second } }
     val prevWeek = uiState.blockedPrevWeek
     val deltaPct = if (prevWeek > 0) ((uiState.blockedThisWeek - prevWeek) * 100 / prevWeek) else null
     val deltaDown = (deltaPct ?: 0) <= 0

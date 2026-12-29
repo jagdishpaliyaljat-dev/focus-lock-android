@@ -42,6 +42,8 @@ class BlockingStateStore @Inject constructor(
 
     @Volatile private var blockedPackages: Set<String> = emptySet()
     @Volatile private var activeRuleNames: Map<String, String> = emptyMap()
+    @Volatile private var activeBlockedDomains: Set<String> = emptySet()
+    @Volatile private var activeBlockedKeywords: Set<String> = emptySet()
     @Volatile private var allowlistActive: Boolean = false
     @Volatile private var allowedPackages: Set<String> = emptySet()
     @Volatile private var allowlistRuleName: String? = null
@@ -53,6 +55,9 @@ class BlockingStateStore @Inject constructor(
 
     val focusModePrefs: FocusModePrefs
         get() = _focusModePrefs
+
+    fun snapshotBlockedDomains(): Set<String> = activeBlockedDomains
+    fun snapshotBlockedKeywords(): Set<String> = activeBlockedKeywords
 
     private val _activeRuleCount = MutableStateFlow(0)
     val activeRuleCount: StateFlow<Int> = _activeRuleCount.asStateFlow()
@@ -110,8 +115,6 @@ class BlockingStateStore @Inject constructor(
     @Synchronized
     fun refresh() {
         val nowElapsed = SystemClock.elapsedRealtime()
-        val remainingEmergency = emergencyUnlockUntil - nowElapsed
-        val emergencyActive = remainingEmergency in 1L..(SecurityStateStore.MAX_EMERGENCY_UNLOCK_MS + 60_000L)
         val nowEpoch = System.currentTimeMillis()
         bedtimeActiveNow = _focusModePrefs.isBedtimeActive(nowEpoch)
         pomodoroBreakActiveNow = _focusModePrefs.isPomodoroBreakActive(nowEpoch)
@@ -124,14 +127,32 @@ class BlockingStateStore @Inject constructor(
             addAll(geofenceActiveRuleIds)
             addAll(wifiActiveRuleIds)
         }
+        val currentRules = rulesSnapshot
         val result = computeBlocked(
-            rules = rulesSnapshot,
+            rules = currentRules,
             locationActiveIds = locationUnion,
             emergencyActive = false,
             quickFocusActive = quickFocusActive
         )
         blockedPackages = result.blockedPackages
         activeRuleNames = result.reasons
+        // Precompute domain/keyword sets so accessibility browser inspection performs zero allocations.
+        val domains = HashSet<String>()
+        val keywords = HashSet<String>()
+        for (rule in currentRules) {
+            if (!rule.isEnabled) continue
+            for (d in rule.blockedDomains) {
+                val t = d.trim().lowercase()
+                if (t.isNotEmpty()) domains.add(t)
+            }
+            for (k in rule.blockedKeywords) {
+                val t = k.trim().lowercase()
+                if (t.isNotEmpty()) keywords.add(t)
+            }
+        }
+        activeBlockedDomains = domains
+        activeBlockedKeywords = keywords
+
         allowlistActive = result.allowlistActive
         allowedPackages = result.allowedPackages
         allowlistRuleName = result.allowlistReason
@@ -145,19 +166,30 @@ class BlockingStateStore @Inject constructor(
     }
 
     fun setLocationActive(ruleId: String, active: Boolean) {
-        if (active) geofenceActiveRuleIds.add(ruleId) else geofenceActiveRuleIds.remove(ruleId)
+        val changed = if (active) geofenceActiveRuleIds.add(ruleId) else geofenceActiveRuleIds.remove(ruleId)
+        if (!changed) return
         emitLocationUnion()
         refresh()
     }
 
     fun setWifiActive(ruleId: String, active: Boolean) {
-        if (active) wifiActiveRuleIds.add(ruleId) else wifiActiveRuleIds.remove(ruleId)
+        val changed = if (active) wifiActiveRuleIds.add(ruleId) else wifiActiveRuleIds.remove(ruleId)
+        if (!changed) return
+        emitLocationUnion()
+        refresh()
+    }
+
+    fun setActiveWifiRuleIds(activeIds: Set<String>) {
+        if (wifiActiveRuleIds.size == activeIds.size && wifiActiveRuleIds.containsAll(activeIds)) return
+        wifiActiveRuleIds.clear()
+        wifiActiveRuleIds.addAll(activeIds)
         emitLocationUnion()
         refresh()
     }
 
     fun clearAllWifiExcept(activeIds: Set<String>) {
-        wifiActiveRuleIds.retainAll(activeIds)
+        val changed = wifiActiveRuleIds.retainAll(activeIds)
+        if (!changed) return
         emitLocationUnion()
         refresh()
     }
@@ -235,10 +267,8 @@ class BlockingStateStore @Inject constructor(
     fun snapshotPackages(): Set<String> = blockedPackages
 
     fun msUntilNextMinuteBoundary(): Long {
-        val cal = Calendar.getInstance()
-        val secs = cal.get(Calendar.SECOND)
-        val ms = cal.get(Calendar.MILLISECOND)
-        return ((60 - secs) * 1000L - ms).coerceIn(5_000L, 60_000L)
+        val msIntoMinute = System.currentTimeMillis() % 60_000L
+        return (60_000L - msIntoMinute).coerceIn(5_000L, 60_000L)
     }
 
     companion object {
@@ -277,12 +307,11 @@ class BlockingStateStore @Inject constructor(
 
         fun isEssentialPackage(packageName: String): Boolean {
             if (packageName in ESSENTIAL_PACKAGES) return true
-            val lower = packageName.lowercase()
-            return lower.contains("launcher") ||
-                lower.endsWith(".home") ||
-                lower.startsWith("com.android.inputmethod") ||
-                lower.contains(".dialer") ||
-                lower.contains("incallui")
+            return packageName.contains("launcher", ignoreCase = true) ||
+                packageName.endsWith(".home", ignoreCase = true) ||
+                packageName.startsWith("com.android.inputmethod", ignoreCase = true) ||
+                packageName.contains(".dialer", ignoreCase = true) ||
+                packageName.contains("incallui", ignoreCase = true)
         }
 
         internal data class Evaluation(
@@ -302,6 +331,10 @@ class BlockingStateStore @Inject constructor(
         ): Evaluation {
             if (emergencyActive) return Evaluation(emptySet(), emptyMap(), emptySet())
 
+            val cal = Calendar.getInstance()
+            val nowDay = com.focuslock.domain.model.WeekDay.fromCalendarConstant(cal.get(Calendar.DAY_OF_WEEK))
+            val nowMinute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
             val blocked = mutableSetOf<String>()
             val reasons = mutableMapOf<String, String>()
             val activeIds = mutableSetOf<String>()
@@ -314,8 +347,8 @@ class BlockingStateStore @Inject constructor(
 
                 val activeNow = when {
                     quickFocusActive -> true
-                    rule.triggerType == RuleTriggerType.SCHEDULE_ONLY -> rule.schedule.isActiveNow()
-                    else -> locationActiveIds.contains(rule.id) && rule.schedule.isActiveNow()
+                    rule.triggerType == RuleTriggerType.SCHEDULE_ONLY -> rule.schedule.isActiveAt(nowDay, nowMinute)
+                    else -> locationActiveIds.contains(rule.id) && rule.schedule.isActiveAt(nowDay, nowMinute)
                 }
                 if (!activeNow) continue
 

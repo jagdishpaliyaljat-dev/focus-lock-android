@@ -98,14 +98,14 @@ fun RulesScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    androidx.compose.runtime.LaunchedEffect(state.lastFixUpdatedWallMs) {
+    val hasLocationRules = state.rules.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
+    androidx.compose.runtime.LaunchedEffect(hasLocationRules, state.lastFixUpdatedWallMs) {
+        if (!hasLocationRules) return@LaunchedEffect
         while (true) {
             nowMs = System.currentTimeMillis()
             kotlinx.coroutines.delay(5_000L)
         }
     }
-
-    val hasLocationRules = state.rules.any { it.isEnabled && it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
     val gpsAcc = state.lastFixAccuracyMeters
     val gpsSource = com.focuslock.service.location.LocationStateRefresher
         .shortProviderLabel(state.lastFixProvider)
@@ -396,7 +396,7 @@ private fun RuleCard(
             add("${rule.radiusMeters}m")
             if (rule.isEnabled && distanceMeters != null) {
                 val distLabel = if (distanceMeters >= 1000f) {
-                    "${"%.1f".format(distanceMeters / 1000f)}km away"
+                    String.format(java.util.Locale.US, "%.1fkm away", distanceMeters / 1000f)
                 } else {
                     "${distanceMeters.toInt()}m away"
                 }

@@ -30,6 +30,7 @@ class BlocklistManager @Inject constructor(
         "pool.ntp.org"
     )
 
+    @Synchronized
     fun loadAdultBlocklist() {
         if (adultDomains.isNotEmpty()) return
         adultDomains = runCatching {
@@ -85,7 +86,14 @@ class BlocklistManager @Inject constructor(
 
     private fun matchesAny(host: String, domains: Set<String>): Boolean {
         if (domains.isEmpty()) return false
-        return domains.any { d -> host == d || host.endsWith(".$d") }
+        // O(labels) suffix lookup instead of scanning the full blocklist on every DNS query.
+        var candidate = host
+        while (true) {
+            if (candidate in domains) return true
+            val dot = candidate.indexOf('.')
+            if (dot < 0 || dot + 1 >= candidate.length) return false
+            candidate = candidate.substring(dot + 1)
+        }
     }
 
     private fun matchesKeywordBoundary(

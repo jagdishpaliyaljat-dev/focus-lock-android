@@ -160,6 +160,7 @@ class RuleEditorViewModel @Inject constructor(
 
     fun save() {
         val s = _uiState.value
+        if (s.isSaving) return
         val isScheduleOnly = s.triggerType == RuleTriggerType.SCHEDULE_ONLY
         val lat = if (isScheduleOnly) s.latitude.toDoubleOrNull() ?: 0.0 else s.latitude.toDoubleOrNull()
         val lng = if (isScheduleOnly) s.longitude.toDoubleOrNull() ?: 0.0 else s.longitude.toDoubleOrNull()

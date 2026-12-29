@@ -16,12 +16,15 @@ import com.focuslock.service.security.PolicyGuard
 import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.security.UninstallProtectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -182,7 +185,7 @@ class SettingsViewModel @Inject constructor(
     fun enableUninstallProtection() {
         viewModelScope.launch {
             securityStateStore.setUninstallProtectionEnabled(true)
-            val current = uninstallProtection.value
+            val current = securityStateStore.uninstallProtectionStateFlow.first()
             val msg = "Uninstall lock ON. Allowed only on ${current.allowedScheduleLabel()}."
             _uninstallMessage.value = msg
             _message.value = msg
@@ -196,7 +199,7 @@ class SettingsViewModel @Inject constructor(
                 val label = SecurityStateStore.formatUninstallSchedule(dayOfWeek, startMinute, endMinute)
                 "Uninstall window set to $label."
             } else {
-                val current = uninstallProtection.value
+                val current = securityStateStore.uninstallProtectionStateFlow.first()
                 "Locked. Change uninstall schedule only during ${current.allowedScheduleLabel()}."
             }
             _uninstallMessage.value = msg
@@ -346,19 +349,22 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private fun actuallySetPin(pin: String) {
-        viewModelScope.launch {
-            if (pin.length < 4) { _message.value = "PIN must be at least 4 digits."; return@launch }
-            settingsRepository.updatePinHash(PinHasher.hash(pin))
-            _message.value = "Accountability PIN saved (hashed)."
+    private suspend fun actuallySetPin(pin: String) {
+        if (pin.length < 4) {
+            _message.value = "PIN must be at least 4 digits."
+            return
         }
+        val hashed = withContext(Dispatchers.Default) { PinHasher.hash(pin) }
+        settingsRepository.updatePinHash(hashed)
+        _message.value = "Accountability PIN saved (hashed)."
     }
 
     fun confirmPinChallenge(pin: String) {
         viewModelScope.launch {
             val current = settingsRepository.getSettingsSync()
             val hash = current.accountabilityPinHash
-            if (hash == null || PinHasher.verify(pin, hash)) {
+            val matches = hash == null || withContext(Dispatchers.Default) { PinHasher.verify(pin, hash) }
+            if (matches) {
                 val action = _pinChallengePending.value
                 _pinChallengePending.value = null
                 action?.invoke()
@@ -372,6 +378,10 @@ class SettingsViewModel @Inject constructor(
 
     fun clearPin() {
         viewModelScope.launch {
+            if (focusModePrefs.value.isExamLockActive()) {
+                _message.value = "PIN cannot be cleared during Hard Exam Lock."
+                return@launch
+            }
             val current = settingsRepository.getSettingsSync()
             if (!PolicyGuard.canModifySettings(current)) {
                 _message.value = "PIN can only be cleared during ${current.getUnlockWindowDisplay()}."

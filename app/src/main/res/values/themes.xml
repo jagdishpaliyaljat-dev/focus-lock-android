@@ -9,7 +9,6 @@
         <item name="android:statusBarColor">@color/bone</item>
         <item name="android:navigationBarColor">@color/bone</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
     </style>
 
     <style name="Theme.FocusLock.LockScreen" parent="android:style/Theme.Material.Light.NoActionBar">
@@ -18,6 +17,5 @@
         <item name="android:statusBarColor">@color/bone</item>
         <item name="android:navigationBarColor">@color/bone</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

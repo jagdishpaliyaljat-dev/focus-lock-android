@@ -25,8 +25,8 @@ class SettingsRepositoryImpl @Inject constructor(
             Settings.fromEntity(existing)
         } else {
             val defaults = Settings()
-            settingsDao.insert(defaults.toEntity())
-            defaults
+            settingsDao.insertIfAbsent(defaults.toEntity())
+            settingsDao.getSettingsSync(SettingsEntity.KEY)?.let(Settings::fromEntity) ?: defaults
         }
     }
 
@@ -45,7 +45,6 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun incrementEmergencyUnlockCount() {
-        ensureExists()
         val settings = getSettingsSync()
         val currentMonth = getCurrentMonthString()
         val (count, month) = if (settings.emergencyUnlocksMonth == currentMonth) {
@@ -57,7 +56,6 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun resetEmergencyUnlockCountIfNewMonth() {
-        ensureExists()
         val settings = getSettingsSync()
         val currentMonth = getCurrentMonthString()
         if (settings.emergencyUnlocksMonth != currentMonth) {
@@ -70,13 +68,11 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     private suspend fun ensureExists() {
-        if (settingsDao.getSettingsSync(SettingsEntity.KEY) == null) {
-            settingsDao.insert(Settings().toEntity())
-        }
+        settingsDao.insertIfAbsent(Settings().toEntity())
     }
 
     private fun getCurrentMonthString(): String {
         val cal = Calendar.getInstance()
-        return String.format("%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+        return String.format(java.util.Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
     }
 }

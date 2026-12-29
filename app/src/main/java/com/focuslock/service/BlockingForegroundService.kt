@@ -132,11 +132,10 @@ class BlockingForegroundService : Service() {
                         }
                     }
 
-                    // Advance Pomodoro timer, log finished study sessions, sync DND & home widget.
-                    val pomoActive = runCatching { syncPomodoroAndDnd() }.getOrDefault(false)
-
                     // Single consolidated state refresh aligned to minute boundaries (or 15s during Pomodoro).
                     runCatching { blockingStateStore.refresh() }
+                    // Advance Pomodoro timer, log finished study sessions, sync DND & home widget.
+                    val pomoActive = runCatching { syncPomodoroAndDnd() }.getOrDefault(false)
                     runCatching { FocusWidgetProvider.refreshAll(this@BlockingForegroundService) }
                     runCatching { checkTamper() }
                         .onFailure { Timber.w(it, "Tamper check failed") }

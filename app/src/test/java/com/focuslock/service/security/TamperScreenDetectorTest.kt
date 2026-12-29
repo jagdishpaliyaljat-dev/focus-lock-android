@@ -139,4 +139,20 @@ class TamperScreenDetectorTest {
             )
         )
     }
+
+    @Test
+    fun blocksTamperScreensEvenWhenClassContainsPowerOrBattery() {
+        assertTrue(
+            TamperScreenDetector.isSensitiveSettingsScreen(
+                className = "com.android.settings.power.VpnSettingsActivity",
+                visibleTexts = listOf("Disconnect VPN")
+            )
+        )
+        assertTrue(
+            TamperScreenDetector.isSensitiveSettingsScreen(
+                className = "com.android.settings.fuelgauge.PowerUsageSummary",
+                visibleTexts = listOf("Focus Lock", "Use Focus Lock", "Turn off")
+            )
+        )
+    }
 }

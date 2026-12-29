@@ -46,4 +46,23 @@ class DnsPacketTest {
     fun buildServFailResponseRejectsTruncatedPacket() {
         assertNull(DnsPacket.buildServFailResponse(byteArrayOf(1, 2, 3), 3))
     }
+
+    @Test
+    fun buildNxDomainAndServFailTruncateTrailingEdns0Record() {
+        val base = sampleQuery()
+        // Add ARCOUNT=1 and a fake 11-byte OPT record
+        val withEdns = base.copyOf(base.size + 11)
+        withEdns[11] = 1
+        withEdns[base.size] = 0 // root name
+        withEdns[base.size + 2] = 41 // OPT type
+
+        val nx = DnsPacket.buildNxDomainResponse(withEdns, withEdns.size)
+        val sf = DnsPacket.buildServFailResponse(withEdns, withEdns.size)
+        assertNotNull(nx)
+        assertNotNull(sf)
+        assertEquals(base.size, nx!!.size)
+        assertEquals(base.size, sf!!.size)
+        assertEquals(0, nx[11].toInt())
+        assertEquals(0, sf[11].toInt())
+    }
 }

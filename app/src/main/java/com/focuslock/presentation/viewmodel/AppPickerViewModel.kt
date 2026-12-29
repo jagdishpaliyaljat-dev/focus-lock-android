@@ -21,17 +21,9 @@ data class AppPickerUiState(
     val isLoading: Boolean = true,
     val query: String = "",
     val apps: List<AppInfo> = emptyList(),
-    val selectedPackages: Set<String> = emptySet()
-) {
-    val filtered: List<AppInfo>
-        get() {
-            val q = query.trim().lowercase()
-            val base = if (q.isBlank()) apps else apps.filter {
-                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
-            }
-            return base.sortedWith(compareByDescending<AppInfo> { it.packageName in selectedPackages }.thenBy { it.label.lowercase() })
-        }
-}
+    val selectedPackages: Set<String> = emptySet(),
+    val filtered: List<AppInfo> = emptyList()
+)
 
 @HiltViewModel
 class AppPickerViewModel @Inject constructor(
@@ -42,25 +34,59 @@ class AppPickerViewModel @Inject constructor(
     val uiState: StateFlow<AppPickerUiState> = _uiState.asStateFlow()
 
     fun load(initialSelection: List<String>) {
-        if (_uiState.value.apps.isNotEmpty()) {
-            _uiState.value = _uiState.value.copy(selectedPackages = initialSelection.toSet())
+        val selected = initialSelection.toSet()
+        val current = _uiState.value
+        if (current.apps.isNotEmpty()) {
+            _uiState.value = current.copy(
+                selectedPackages = selected,
+                filtered = computeFiltered(current.apps, current.query, selected)
+            )
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, selectedPackages = initialSelection.toSet())
+            _uiState.value = current.copy(isLoading = true, selectedPackages = selected)
             val apps = withContext(Dispatchers.IO) { queryLaunchableApps() }
-            _uiState.value = _uiState.value.copy(isLoading = false, apps = apps)
+            val latest = _uiState.value
+            _uiState.value = latest.copy(
+                isLoading = false,
+                apps = apps,
+                filtered = computeFiltered(apps, latest.query, latest.selectedPackages)
+            )
         }
     }
 
     fun updateQuery(query: String) {
-        _uiState.value = _uiState.value.copy(query = query)
+        val current = _uiState.value
+        if (current.query == query) return
+        _uiState.value = current.copy(
+            query = query,
+            filtered = computeFiltered(current.apps, query, current.selectedPackages)
+        )
     }
 
     fun togglePackage(packageName: String) {
-        val current = _uiState.value.selectedPackages.toMutableSet()
-        if (packageName in current) current.remove(packageName) else current.add(packageName)
-        _uiState.value = _uiState.value.copy(selectedPackages = current)
+        val current = _uiState.value
+        val updated = current.selectedPackages.toMutableSet()
+        if (!updated.add(packageName)) updated.remove(packageName)
+        _uiState.value = current.copy(
+            selectedPackages = updated,
+            filtered = computeFiltered(current.apps, current.query, updated)
+        )
+    }
+
+    private fun computeFiltered(
+        apps: List<AppInfo>,
+        query: String,
+        selectedPackages: Set<String>
+    ): List<AppInfo> {
+        val q = query.trim().lowercase()
+        val base = if (q.isBlank()) apps else apps.filter {
+            it.label.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
+        }
+        return base.sortedWith(
+            compareByDescending<AppInfo> { it.packageName in selectedPackages }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+        )
     }
 
     private fun queryLaunchableApps(): List<AppInfo> {
@@ -78,6 +104,6 @@ class AppPickerViewModel @Inject constructor(
                 AppInfo(packageName = pkg, label = label, isSystemApp = isSystem)
             }
             .distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase() }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
     }
 }

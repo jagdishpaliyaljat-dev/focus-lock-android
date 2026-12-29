@@ -31,8 +31,11 @@ class WifiTriggerMonitor @Inject constructor(
         Timber.e(throwable, "Uncaught coroutine error in WifiTriggerMonitor")
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
-    private var registered = false
+    @Volatile private var registered = false
+    @Volatile private var lastEvaluatedSsid: String? = null
+    @Volatile private var hasEvaluatedOnce = false
 
+    @Synchronized
     fun start() {
         if (registered) return
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -55,39 +58,44 @@ class WifiTriggerMonitor @Inject constructor(
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onAvailable(network: Network) {
-                    evaluateWifi()
+                    evaluateWifi(force = true)
                 }
 
                 override fun onLost(network: Network) {
                     // Re-evaluate against whatever Wi-Fi is still connected instead of blindly wiping all.
-                    evaluateWifi()
+                    evaluateWifi(force = true)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     val info = networkCapabilities.transportInfo as? WifiInfo
-                    evaluateWifi(extractCleanSsid(info))
+                    evaluateWifi(explicitSsid = extractCleanSsid(info), force = false)
                 }
             }
         } else {
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    evaluateWifi()
+                    evaluateWifi(force = true)
                 }
 
                 override fun onLost(network: Network) {
-                    evaluateWifi()
+                    evaluateWifi(force = true)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    evaluateWifi()
+                    evaluateWifi(force = false)
                 }
             }
         }
     }
 
-    fun evaluateWifi(explicitSsid: String? = null) {
+    fun evaluateWifi(explicitSsid: String? = null, force: Boolean = true) {
         scope.launch {
             val ssid = explicitSsid ?: getCurrentSsid()
+            // Skip repeated Room queries when onCapabilitiesChanged fires only for RSSI signal updates.
+            if (!force && hasEvaluatedOnce && ssid == lastEvaluatedSsid) return@launch
+            hasEvaluatedOnce = true
+            lastEvaluatedSsid = ssid
+
             val rules = runCatching { ruleRepository.getEnabledRulesSync() }
                 .getOrDefault(emptyList())
                 .filter { it.triggerType == RuleTriggerType.LOCATION_OR_WIFI }
@@ -98,13 +106,12 @@ class WifiTriggerMonitor @Inject constructor(
                     val ruleSsid = rule.wifiSsid?.trim()?.removeSurrounding("\"")
                     if (!ruleSsid.isNullOrBlank() && ruleSsid.equals(ssid, ignoreCase = true)) {
                         matchingIds.add(rule.id)
-                        blockingStateStore.setWifiActive(rule.id, true)
                         Timber.i("Rule activated by WiFi SSID match: ${rule.name}")
                     }
                 }
             }
-            // Clear ONLY Wi-Fi triggers that no longer match; active geofence triggers stay untouched.
-            blockingStateStore.clearAllWifiExcept(matchingIds)
+            // Update Wi-Fi triggers atomically in one refresh; active geofence triggers stay untouched.
+            blockingStateStore.setActiveWifiRuleIds(matchingIds)
         }
     }
 
