@@ -139,26 +139,22 @@ class BlockingAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 1. Uninstall protection: block uninstall/installer flows, except Focus Lock's own
-        //    update dialog. In Settings and OEM security/Device Care apps block ONLY sensitive
-        //    anti-tamper sub-pages so Wi-Fi, Bluetooth, Hotspot, and Battery settings still work.
+        // 1. Uninstall protection: block ONLY Focus Lock's own uninstall/remove dialog in Package
+        //    Installer, and only Focus Lock's own protected Settings/Device Care sub-pages so
+        //    other apps can be installed/uninstalled and general Settings/Accessibility work normally.
         if (uninstallProtectionActive && isInstaller) {
             val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
-            if (TamperScreenDetector.isFocusLockUpdateScreen(event.className?.toString(), texts)) {
-                return
+            if (TamperScreenDetector.isFocusLockUninstallScreen(event.className?.toString(), texts)) {
+                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Uninstall protection (Focus Lock)")
             }
-            bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Uninstall protection (installer)")
             return
         }
 
         if ((isSettings || isOemSecurity) && uninstallProtectionActive) {
             val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
             if (TamperScreenDetector.isSensitiveSettingsScreen(event.className?.toString(), texts)) {
-                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Settings / Device Care page")
+                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Focus Lock settings page")
                 return
-            }
-            if (isWindowTransition && isSettings && blockingStateStore.activeRuleCount.value > 0) {
-                logEvent(BlockType.SETTINGS_ACCESS, packageName)
             }
             return
         }

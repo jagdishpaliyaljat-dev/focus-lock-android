@@ -1,9 +1,9 @@
 package com.focuslock.service.security
 
 /**
- * Pure, testable detector for sensitive Settings/installer screens so Focus Lock can
- * block uninstall/tamper flows without locking users out of Wi-Fi, Bluetooth, Hotspot,
- * Display, or Sound settings.
+ * Pure, testable detector for Focus Lock's own sensitive Settings/installer screens so
+ * Focus Lock protects itself from uninstall or tampering without blocking general Settings,
+ * Accessibility lists/other services, or uninstalling/installing unrelated apps.
  */
 object TamperScreenDetector {
 
@@ -67,10 +67,8 @@ object TamperScreenDetector {
 
     private val HARD_TAMPER_ACTIONS = listOf(
         "uninstall", "force stop", "clear storage", "clear data",
-        "device admin", "deactivate", "developer options", "automatic date",
-        "private dns", "sleeping apps", "deep sleeping", "put unused apps to sleep",
-        "disconnect vpn", "always-on vpn", "usb debugging", "use focus lock",
-        "turn off", "remove permission"
+        "deactivate", "use focus lock", "stop focus lock",
+        "turn off focus lock", "disable focus lock", "remove permission"
     )
 
     private val BATTERY_KEYWORDS = listOf(
@@ -80,7 +78,8 @@ object TamperScreenDetector {
     )
 
     private val UNINSTALL_KEYWORDS = listOf(
-        "uninstall", "remove this app", "delete this app", "do you want to delete", "deactivate"
+        "uninstall", "remove this app", "delete this app", "do you want to delete",
+        "do you want to uninstall", "deactivate", "remove app", "delete app"
     )
 
     private val UPDATE_KEYWORDS = listOf(
@@ -88,24 +87,58 @@ object TamperScreenDetector {
         "app not installed", "conflict", "open", "done"
     )
 
-    private val GLOBAL_BYPASS_KEYWORDS = listOf(
-        "private dns", "private dns provider hostname", "secure dns",
-        "sleeping apps", "deep sleeping apps", "put unused apps to sleep",
-        "background usage limits", "easy mode", "safe mode", "modes and routines"
+    private val LIST_SCREEN_CLASS_MARKERS = listOf(
+        "manageapplications", "allapps", "appmanagement", "applist", "deviceadminsettings"
     )
 
-    private val TAMPER_ACTIONS = listOf(
+    private val ACCESSIBILITY_LIST_MARKERS = listOf(
+        "downloaded apps", "downloaded services", "installed apps", "installed services",
+        "more downloaded services", "more services", "screen readers",
+        "visibility enhancements", "hearing enhancements",
+        "interaction and dexterity", "interaction controls",
+        "talkback", "select to speak", "switch access", "accessibility menu",
+        "sound amplifier", "live transcribe", "live caption", "voice access",
+        "display size and text", "color and motion", "audio description",
+        "captions", "recommended for you"
+    )
+
+    private val FOCUS_LOCK_DETAIL_CLASSES = listOf(
+        "installedappdetails", "applicationsdetails", "appinfo", "deviceadminadd"
+    )
+
+    private val EXPLICIT_FOCUS_LOCK_DISABLE_PHRASES = listOf(
+        "use focus lock",
+        "focus lock shortcut",
+        "focus lock blocker shortcut",
+        "stop focus lock",
+        "turn off focus lock",
+        "disable focus lock",
+        "deactivate focus lock",
+        "uninstall focus lock",
+        "force stop focus lock",
+        "remove focus lock",
+        "delete focus lock"
+    )
+
+    private val FOCUS_LOCK_TAMPER_ACTIONS = listOf(
         "force stop", "uninstall", "clear storage", "clear data",
-        "deactivate", "turn off", "use focus lock", "disable", "app info",
-        "put to sleep", "remove permission"
+        "deactivate", "disable app", "uninstall updates",
+        "put to sleep", "deep sleep", "remove permission", "revoke permission",
+        "remove this app", "delete this app", "do you want to delete",
+        "do you want to uninstall"
     )
 
-    private val GLOBAL_TAMPER_KEYWORDS = listOf(
-        "device admin apps", "device administrators",
-        "set time automatically", "automatic date & time", "automatic date and time",
-        "developer options", "usb debugging", "disconnect vpn", "always-on vpn",
-        "block connections without vpn"
+    private val FOCUS_LOCK_VPN_ACTIONS = listOf(
+        "disconnect", "always-on vpn", "forget vpn", "delete vpn", "remove vpn"
     )
+
+    private fun mentionsFocusLock(combined: String): Boolean =
+        combined.contains("focus lock") || combined.contains("com.focuslock")
+
+    private fun isListScreen(cls: String, combined: String): Boolean {
+        if (LIST_SCREEN_CLASS_MARKERS.any { cls.contains(it) }) return true
+        return ACCESSIBILITY_LIST_MARKERS.any { combined.contains(it) }
+    }
 
     /**
      * Allows users to configure Battery Optimization / Unrestricted background usage
@@ -124,9 +157,22 @@ object TamperScreenDetector {
     }
 
     /**
-     * Allows updating Focus Lock via the system Package Installer while keeping all
-     * uninstall dialogs strictly blocked. Also permits the brief staging/loading screen
-     * shown before the "Update Focus Lock?" confirmation prompt appears.
+     * Returns true ONLY when the system Package Installer is uninstalling/removing Focus Lock,
+     * leaving all other apps' install/uninstall dialogs and Focus Lock updates untouched.
+     */
+    fun isFocusLockUninstallScreen(className: String?, visibleTexts: List<String>): Boolean {
+        val cls = className?.lowercase().orEmpty()
+        val combined = visibleTexts.joinToString(" ").lowercase()
+
+        if (!mentionsFocusLock(combined)) return false
+        if (cls.contains("uninstall")) return true
+        return UNINSTALL_KEYWORDS.any { combined.contains(it) }
+    }
+
+    /**
+     * Allows updating Focus Lock via the system Package Installer while keeping Focus Lock
+     * uninstall dialogs blocked. Also permits the brief staging/loading screen shown before
+     * the "Update Focus Lock?" confirmation prompt appears.
      */
     fun isFocusLockUpdateScreen(className: String?, visibleTexts: List<String>): Boolean {
         val cls = className?.lowercase().orEmpty()
@@ -141,49 +187,71 @@ object TamperScreenDetector {
             combined.contains("getting app ready")
         if (isStagingLoader) return true
 
-        val mentionsFocusLock = combined.contains("focus lock") || combined.contains("com.focuslock")
-        if (!mentionsFocusLock) return false
+        if (!mentionsFocusLock(combined)) return false
 
         return UPDATE_KEYWORDS.any { combined.contains(it) }
     }
 
     /**
-     * Checks whether the current Settings window appears to be a sensitive anti-tamper screen
-     * (Focus Lock App Info / Force Stop / Clear Data / Uninstall, Device Admin, Accessibility
-     * disable flow, Private DNS, Date & Time, Developer Options, or Samsung Device Care kill lists).
+     * Checks whether the current Settings / OEM Security window directly targets Focus Lock
+     * itself (App Info, Force Stop, Clear Data, Uninstall, Device Admin deactivate, Focus Lock's
+     * own Accessibility detail/disable screen, or Focus Lock's own VPN detail screen).
+     *
+     * General Settings, Apps lists, Accessibility lists, other apps' App Info/Accessibility pages,
+     * and Battery Optimization screens are always allowed.
      */
     fun isSensitiveSettingsScreen(className: String?, visibleTexts: List<String>): Boolean {
         val cls = className?.lowercase().orEmpty()
         val combined = visibleTexts.joinToString(" ").lowercase()
 
-        // Always guard explicit tamper-prone Settings activities by class name before battery exemption.
-        if (cls.contains("deviceadmin") ||
-            cls.contains("installedappdetails") ||
-            cls.contains("manageapplications") ||
-            cls.contains("datetime") ||
-            cls.contains("developmentsettings") ||
-            cls.contains("privatedns") ||
-            cls.contains("vpnsettings") ||
-            cls.contains("easymode")
-        ) {
-            // For App Info / Manage Apps, only block when Focus Lock itself is referenced
-            // (so users can still manage unrelated apps if needed).
-            if (cls.contains("installedappdetails") || cls.contains("manageapplications")) {
-                return combined.contains("focus lock") || combined.contains("com.focuslock")
-            }
+        if (!mentionsFocusLock(combined)) return false
+
+        // Explicit Focus Lock disable/uninstall phrases (e.g. "Use Focus Lock Blocker",
+        // "Stop Focus Lock?", "Turn off Focus Lock?") always guard Focus Lock even if
+        // the activity class mentions "power" or "battery".
+        if (EXPLICIT_FOCUS_LOCK_DISABLE_PHRASES.any { combined.contains(it) }) {
             return true
         }
 
+        // Never block multi-app list screens (Apps list, Accessibility list, Device Admin list)
+        // where Focus Lock simply appears as one row among other apps/services.
+        if (isListScreen(cls, combined)) return false
+
+        // Guard Focus Lock's own App Info / Device Admin deactivation activities.
+        if (FOCUS_LOCK_DETAIL_CLASSES.any { cls.contains(it) }) {
+            return true
+        }
+
+        // Allow Battery Optimization / Unrestricted usage even for Focus Lock.
         if (isBatterySettingsScreen(className, visibleTexts)) return false
 
-        // Global bypass-prone screens even if Focus Lock text isn't visible.
-        if (GLOBAL_BYPASS_KEYWORDS.any { combined.contains(it) }) return true
-
-        val mentionsFocusLock = combined.contains("focus lock") || combined.contains("com.focuslock")
-        if (mentionsFocusLock && TAMPER_ACTIONS.any { combined.contains(it) }) {
+        // Guard Focus Lock's own single-service Accessibility detail page (including OEM skins
+        // that label the toggle "Use service" / "Shortcut" instead of "Use Focus Lock").
+        if (cls.contains("accessibility") &&
+            (combined.contains("use service") || combined.contains("shortcut"))
+        ) {
             return true
         }
 
-        return GLOBAL_TAMPER_KEYWORDS.any { combined.contains(it) }
+        // Guard confirmation dialogs targeting Focus Lock (e.g. Accessibility stop / disable).
+        if ((cls.contains("dialog") || cls.contains("alert")) &&
+            (combined.contains("stop") ||
+                combined.contains("turn off") ||
+                combined.contains("disable") ||
+                combined.contains("deactivate") ||
+                combined.contains("uninstall"))
+        ) {
+            return true
+        }
+
+        // Guard Focus Lock's own VPN profile detail screen.
+        if ((cls.contains("vpn") || combined.contains("focus lock filter")) &&
+            FOCUS_LOCK_VPN_ACTIONS.any { combined.contains(it) }
+        ) {
+            return true
+        }
+
+        // Guard destructive actions on Focus Lock regardless of OEM activity class name.
+        return FOCUS_LOCK_TAMPER_ACTIONS.any { combined.contains(it) }
     }
 }
