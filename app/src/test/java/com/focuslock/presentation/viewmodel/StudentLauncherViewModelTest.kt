@@ -1,10 +1,13 @@
 package com.focuslock.presentation.viewmodel
 
-import android.content.Context
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
+import android.content.pm.PackageInfo
+import androidx.test.core.app.ApplicationProvider
 import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.service.blocking.AppLaunchTracker
 import com.focuslock.service.blocking.BlockingStateStore
@@ -21,8 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -34,7 +36,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPackageManager
 
 /**
  * Verifies that StudentLauncherViewModel hides and automatically restores apps
@@ -45,7 +49,7 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [33])
 class StudentLauncherViewModelTest {
 
-    private val testDispatcher = StandardTestDispatcher()
+    private val testDispatcher = UnconfinedTestDispatcher()
 
     @Before
     fun setUp() {
@@ -57,27 +61,35 @@ class StudentLauncherViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun resolveInfoFor(pkg: String, label: String, pm: PackageManager): ResolveInfo {
-        val appInfo = ApplicationInfo().apply { packageName = pkg }
+    private fun installFakeApp(shadowPm: ShadowPackageManager, pkg: String, label: String) {
+        val appInfo = ApplicationInfo().apply {
+            packageName = pkg
+            nonLocalizedLabel = label
+        }
         val actInfo = ActivityInfo().apply {
             packageName = pkg
+            name = "$pkg.MainActivity"
             applicationInfo = appInfo
+            exported = true
         }
-        every { pm.getApplicationLabel(appInfo) } returns label
-        return ResolveInfo().apply { activityInfo = actInfo }
+        val pkgInfo = PackageInfo().apply {
+            packageName = pkg
+            applicationInfo = appInfo
+            activities = arrayOf(actInfo)
+        }
+        shadowPm.installPackage(pkgInfo)
+        val filter = IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        shadowPm.addIntentFilterForActivity(ComponentName(pkg, actInfo.name), filter)
     }
 
     @Test
     fun blockingStateVersionChangeDynamicallyHidesAndRestoresPinnedApp() = runTest(testDispatcher) {
-        val pm = mockk<PackageManager>(relaxed = true)
-        val context = mockk<Context>(relaxed = true)
-        every { context.packageManager } returns pm
-        every { context.packageName } returns "com.focuslock"
-
-        val insta = resolveInfoFor("com.instagram.android", "Instagram", pm)
-        val keep = resolveInfoFor("com.google.android.keep", "Keep Notes", pm)
-        every { pm.queryIntentActivities(any(), PackageManager.MATCH_ALL) } returns listOf(insta, keep)
-        every { pm.resolveActivity(any(), PackageManager.MATCH_DEFAULT_ONLY) } returns null
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowPm = Shadows.shadowOf(context.packageManager)
+        installFakeApp(shadowPm, "com.instagram.android", "Instagram")
+        installFakeApp(shadowPm, "com.google.android.keep", "Keep Notes")
 
         val blockedSet = mutableSetOf<String>()
         val versionFlow = MutableStateFlow(0L)
@@ -129,16 +141,16 @@ class StudentLauncherViewModelTest {
         )
 
         val collector = launch { vm.uiState.collect {} }
-        advanceUntilIdle()
-        // Wait for Dispatchers.IO inside refreshApps() to publish installed apps on JVM.
-        val deadline = System.currentTimeMillis() + 3_000L
-        while (vm.uiState.value.homeApps.isEmpty() && System.currentTimeMillis() < deadline) {
-            Thread.sleep(15)
-            advanceUntilIdle()
+
+        // Await Dispatchers.IO completion inside init { refreshApps() }.
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (vm.uiState.value.homeApps.size < 2 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
         }
 
         // Initially unlocked: both pinned apps visible on Home & Drawer.
         assertEquals(
+            "Initial unlocked homeApps mismatch: ${vm.uiState.value}",
             listOf("com.google.android.keep", "com.instagram.android"),
             vm.uiState.value.homeApps.map { it.packageName }
         )
@@ -148,11 +160,17 @@ class StudentLauncherViewModelTest {
         statusSummaryFlow.value = "LIBRARY"
         unlockHintFlow.value = "Leave Library to unlock"
         versionFlow.value = 1L
-        advanceUntilIdle()
 
-        assertTrue(vm.uiState.value.strictHideLocked)
-        assertEquals(listOf("com.google.android.keep"), vm.uiState.value.homeApps.map { it.packageName })
-        assertTrue(vm.uiState.value.drawerApps.none { it.packageName == "com.instagram.android" })
+        assertTrue("Expected strictHideLocked=true", vm.uiState.value.strictHideLocked)
+        assertEquals(
+            "Instagram must disappear from Home inside Library",
+            listOf("com.google.android.keep"),
+            vm.uiState.value.homeApps.map { it.packageName }
+        )
+        assertTrue(
+            "Instagram must disappear from Drawer inside Library",
+            vm.uiState.value.drawerApps.none { it.packageName == "com.instagram.android" }
+        )
         assertEquals(1, vm.uiState.value.hiddenBlockedCount)
 
         // Leave 25m zone -> Instagram automatically reappears at index 1!
@@ -161,10 +179,10 @@ class StudentLauncherViewModelTest {
         statusSummaryFlow.value = null
         unlockHintFlow.value = null
         versionFlow.value = 2L
-        advanceUntilIdle()
 
-        assertFalse(vm.uiState.value.strictHideLocked)
+        assertFalse("Expected strictHideLocked=false after leaving zone", vm.uiState.value.strictHideLocked)
         assertEquals(
+            "Instagram must automatically reappear at its exact Home slot",
             listOf("com.google.android.keep", "com.instagram.android"),
             vm.uiState.value.homeApps.map { it.packageName }
         )
