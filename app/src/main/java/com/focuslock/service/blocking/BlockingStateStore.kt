@@ -316,6 +316,9 @@ class BlockingStateStore @Inject constructor(
         mockTestActiveNow && _focusModePrefs.mockTestState.noBypass &&
             _focusModePrefs.isMockTestActive(nowEpochMs)
 
+    fun isGrayscaleLockedNow(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        _focusModePrefs.isGrayscaleLocked(nowEpochMs)
+
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
 
     fun isStudyOrFocusActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean {

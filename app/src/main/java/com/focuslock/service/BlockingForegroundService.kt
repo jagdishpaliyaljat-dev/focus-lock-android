@@ -190,6 +190,22 @@ class BlockingForegroundService : Service() {
             DndHelper.setStudyDndActive(this, false)
         }
 
+        // Enforce or auto-restore system-wide 2h Grayscale lock (if WRITE_SECURE_SETTINGS is granted).
+        if (prefs.isGrayscaleLocked(nowEpoch)) {
+            if (com.focuslock.service.study.SystemGrayscaleController.hasWriteSecureSettings(this) &&
+                !com.focuslock.service.study.SystemGrayscaleController.isSystemGrayscaleOn(this)
+            ) {
+                if (com.focuslock.service.study.SystemGrayscaleController.setSystemGrayscale(this, true)) {
+                    securityStateStore.setGrayscaleSystemEnabledByApp(true)
+                }
+            }
+        } else if (prefs.grayscaleLockUntilEpochMs > 0L) {
+            val shouldRestore = securityStateStore.clearExpiredGrayscaleLock(nowEpoch)
+            if (shouldRestore) {
+                com.focuslock.service.study.SystemGrayscaleController.setSystemGrayscale(this, false)
+            }
+        }
+
         return nextPomo.phase != PomodoroPhase.IDLE
     }
 

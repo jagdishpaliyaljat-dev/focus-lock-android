@@ -1,6 +1,7 @@
 package com.focuslock.presentation.ui.launcher
 
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -14,6 +15,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -74,6 +76,7 @@ import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
 import com.focuslock.presentation.viewmodel.StudentLauncherViewModel
+import com.focuslock.service.study.GrayscaleHelper
 import com.focuslock.service.study.MockTestEngine
 import com.focuslock.service.study.OfflineDownloadPolicy
 import com.focuslock.service.study.PomodoroPhase
@@ -95,7 +98,8 @@ fun StudentLauncherScreen(
     onRequestDefaultLauncher: () -> Unit,
     onRequestVpnPermission: (onGranted: () -> Unit) -> Unit = { it() },
     onKeepScreenOnChanged: (Boolean) -> Unit = {},
-    onDarkAppearanceChanged: (Boolean) -> Unit = {}
+    onDarkAppearanceChanged: (Boolean) -> Unit = {},
+    onGrayscaleChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -122,6 +126,22 @@ fun StudentLauncherScreen(
 
     LaunchedEffect(state.mockTestActive) {
         onKeepScreenOnChanged(state.mockTestActive)
+    }
+
+    val grayscaleLockedNow = GrayscaleHelper.isLocked(state.grayscaleLockedUntilEpochMs, nowTick)
+    LaunchedEffect(grayscaleLockedNow) {
+        onGrayscaleChanged(grayscaleLockedNow)
+    }
+
+    val onDoubleTapGrayscale: () -> Unit = {
+        viewModel.activateGrayscale2h { alreadyLocked, systemWideApplied, remainingText ->
+            val msg = when {
+                alreadyLocked -> "Grayscale locked · $remainingText left (no change)"
+                systemWideApplied -> "Grayscale ON · Locked for 2h (all apps)"
+                else -> "Grayscale ON · Locked for 2h"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     val liveSecondTickActive = state.pomodoroState.phase != PomodoroPhase.IDLE ||
@@ -226,10 +246,10 @@ fun StudentLauncherScreen(
                     onTapTimerToggle = viewModel::toggleTapTimer,
                     onOpenTapTimeline = { showTapTimelineDialog = true },
                     onZenModeClick = { showZenConfirmDialog = true },
+                    onDoubleTapGrayscale = onDoubleTapGrayscale,
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
                     onOpenDrawer = { onSetDrawerOpen(true) },
-                    onOpenSettings = { showLauncherSettings = true },
                     onAppClick = { item ->
                         if (item.isBlocked) {
                             StudentLauncherHelper.openFocusLockApp(context)
@@ -247,7 +267,6 @@ fun StudentLauncherScreen(
                         viewModel.clearSearch()
                         onSetDrawerOpen(false)
                     },
-                    onOpenSettings = { showLauncherSettings = true },
                     onAppClick = { item ->
                         if (item.isBlocked) {
                             StudentLauncherHelper.openFocusLockApp(context)
@@ -275,6 +294,7 @@ fun StudentLauncherScreen(
                     onTapTimerToggle = viewModel::toggleTapTimer,
                     onOpenTapTimeline = { showTapTimelineDialog = true },
                     onZenModeClick = { showZenConfirmDialog = true },
+                    onDoubleTapGrayscale = onDoubleTapGrayscale,
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
                     onOpenDrawer = { onSetDrawerOpen(true) },
@@ -294,7 +314,6 @@ fun StudentLauncherScreen(
                         viewModel.clearSearch()
                         onSetDrawerOpen(false)
                     },
-                    onOpenSettings = { showLauncherSettings = true },
                     onAppClick = { item ->
                         if (item.isBlocked) {
                             StudentLauncherHelper.openFocusLockApp(context)
@@ -911,25 +930,34 @@ private fun MinimalHomeContent(
     onTapTimerToggle: () -> Unit = {},
     onOpenTapTimeline: () -> Unit = {},
     onZenModeClick: () -> Unit = {},
+    onDoubleTapGrayscale: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
-    val statusLabel = state.activeStatusLabel ?: "FOCUS LOCK"
-    val statusActive = state.activeStatusLabel != null
-
     val studyActionLabel = when (state.pomodoroState.phase) {
         PomodoroPhase.STUDY -> pomodoroCountdownText ?: "Study"
         PomodoroPhase.BREAK -> "Break ${pomodoroCountdownText ?: ""}".trim()
         PomodoroPhase.IDLE -> if (state.quickFocusRemainingMin > 0) "${state.quickFocusRemainingMin}m left" else "Study"
     }
     val studyActionActive = state.pomodoroState.phase != PomodoroPhase.IDLE || state.quickFocusRemainingMin > 0
+    val grayscaleLocked = GrayscaleHelper.isLocked(state.grayscaleLockedUntilEpochMs, nowTickMs)
+    val grayscaleRemaining = if (grayscaleLocked) {
+        GrayscaleHelper.formatRemaining(
+            GrayscaleHelper.remainingSeconds(state.grayscaleLockedUntilEpochMs, nowTickMs)
+        )
+    } else null
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { onDoubleTapGrayscale() }
+                )
+            }
             .pointerInput(Unit) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
@@ -943,45 +971,17 @@ private fun MinimalHomeContent(
                 )
             }
             .padding(horizontal = 28.dp)
-            .padding(top = 18.dp, bottom = 22.dp)
+            .padding(top = 24.dp, bottom = 22.dp)
     ) {
-        // Top whisper bar: live context + streak / dashboard trigger
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
-                    .clickable(onClick = onFocusBadgeClick)
-                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (statusActive) P.accent else P.mutedLight)
-                )
-                Eyebrow(
-                    text = statusLabel,
-                    color = if (statusActive) P.accentDeep else P.muted
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = if (state.streakDays > 0) "${state.streakDays}d streak" else "Dashboard",
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                color = P.muted,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onFocusBadgeClick)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+        if (grayscaleRemaining != null) {
+            Eyebrow(
+                text = "GRAYSCALE · $grayscaleRemaining LEFT",
+                color = P.muted
             )
+            Spacer(Modifier.height(14.dp))
+        } else {
+            Spacer(Modifier.height(18.dp))
         }
-
-        Spacer(Modifier.height(34.dp))
 
         // Crisp minimalist clock, date, exam countdown & today's study total
         Column(
@@ -1151,7 +1151,6 @@ private fun MinimalDrawerContent(
     state: StudentLauncherUiState,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
-    onOpenSettings: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
@@ -1180,8 +1179,6 @@ private fun MinimalDrawerContent(
                 keyboardController?.hide()
                 onClose()
             })
-            Spacer(Modifier.weight(1f))
-            QuietActionText(text = "Customize", onClick = onOpenSettings)
         }
 
         Spacer(Modifier.height(14.dp))

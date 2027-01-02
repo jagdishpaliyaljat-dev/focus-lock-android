@@ -90,7 +90,10 @@ class StudentLauncherActivity : ComponentActivity() {
                     onRequestDefaultLauncher = { requestDefaultLauncher() },
                     onRequestVpnPermission = { onGranted -> ensureVpnPermission(onGranted) },
                     onKeepScreenOnChanged = { keepOn -> applyKeepScreenOn(keepOn) },
-                    onDarkAppearanceChanged = { isDark -> applySystemBarContrast(isDark) }
+                    onDarkAppearanceChanged = { isDark -> applySystemBarContrast(isDark) },
+                    onGrayscaleChanged = { locked ->
+                        com.focuslock.service.study.SystemGrayscaleController.applyWindowGrayscale(window, locked)
+                    }
                 )
             }
         }

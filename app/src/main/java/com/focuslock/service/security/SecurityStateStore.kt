@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.focuslock.service.blocking.BrowserUrlBlocker
+import com.focuslock.service.study.GrayscaleHelper
 import com.focuslock.service.study.MockTestEngine
 import com.focuslock.service.study.MockTestState
 import com.focuslock.service.study.OfflineDownloadPolicy
@@ -70,6 +71,8 @@ private val KEY_MOCK_TEST_STATE_JSON = stringPreferencesKey("mock_test_state_jso
 private val KEY_TAP_TIMER_STATE_JSON = stringPreferencesKey("tap_timer_state_json")
 private val KEY_BLOCKED_SETTINGS_FEATURES_JSON = stringPreferencesKey("blocked_settings_features_json")
 private val KEY_SETTINGS_FEATURES_ONLY_FOCUS = booleanPreferencesKey("settings_features_only_during_focus")
+private val KEY_GRAYSCALE_LOCK_UNTIL_EPOCH = longPreferencesKey("grayscale_lock_until_epoch_ms")
+private val KEY_GRAYSCALE_SYSTEM_BY_APP = booleanPreferencesKey("grayscale_system_enabled_by_app")
 
 private val KEY_LAUNCHER_PINNED_JSON = stringPreferencesKey("student_launcher_pinned_json")
 private val KEY_LAUNCHER_HIDE_BLOCKED = booleanPreferencesKey("student_launcher_hide_blocked")
@@ -283,7 +286,9 @@ data class FocusModePrefs(
     val offlineState: OfflineDownloadState = OfflineDownloadState(),
     val mockTestState: MockTestState = MockTestState(),
     val blockedSettingsFeatures: Set<String> = emptySet(),
-    val settingsFeaturesOnlyDuringFocus: Boolean = false
+    val settingsFeaturesOnlyDuringFocus: Boolean = false,
+    val grayscaleLockUntilEpochMs: Long = 0L,
+    val grayscaleSystemEnabledByApp: Boolean = false
 ) {
     fun isQuickFocusActive(nowElapsed: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         val remaining = quickFocusUntilElapsed - nowElapsed
@@ -317,6 +322,9 @@ data class FocusModePrefs(
 
     fun isZenModeActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
         isMockTestActive(nowEpochMs) && mockTestState.noBypass
+
+    fun isGrayscaleLocked(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        GrayscaleHelper.isLocked(grayscaleLockUntilEpochMs, nowEpochMs)
 
     fun isZeroInternetBlockingNow(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
         OfflineDownloadPolicy.shouldBlockAllInternet(
@@ -480,7 +488,9 @@ class SecurityStateStore @Inject constructor(
             offlineState = offlineState,
             mockTestState = mockTestState,
             blockedSettingsFeatures = blockedSettingsFeatures,
-            settingsFeaturesOnlyDuringFocus = prefs[KEY_SETTINGS_FEATURES_ONLY_FOCUS] ?: false
+            settingsFeaturesOnlyDuringFocus = prefs[KEY_SETTINGS_FEATURES_ONLY_FOCUS] ?: false,
+            grayscaleLockUntilEpochMs = prefs[KEY_GRAYSCALE_LOCK_UNTIL_EPOCH] ?: 0L,
+            grayscaleSystemEnabledByApp = prefs[KEY_GRAYSCALE_SYSTEM_BY_APP] ?: false
         )
     }.distinctUntilChanged()
 
@@ -508,6 +518,51 @@ class SecurityStateStore @Inject constructor(
         context.securityDataStore.edit { prefs ->
             prefs[KEY_SETTINGS_FEATURES_ONLY_FOCUS] = onlyDuringFocus
         }
+    }
+
+    /**
+     * Activates a strict 2-hour Grayscale lock.
+     * If already locked, refuses any change and returns the existing expiration timestamp.
+     */
+    suspend fun activateGrayscaleLock2h(
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Pair<Long, Boolean> {
+        var resultUntil = 0L
+        var alreadyLocked = false
+        context.securityDataStore.edit { prefs ->
+            val current = prefs[KEY_GRAYSCALE_LOCK_UNTIL_EPOCH] ?: 0L
+            alreadyLocked = GrayscaleHelper.isLocked(current, nowEpochMs)
+            resultUntil = GrayscaleHelper.nextLockUntil(current, nowEpochMs)
+            if (!alreadyLocked) {
+                prefs[KEY_GRAYSCALE_LOCK_UNTIL_EPOCH] = resultUntil
+            }
+        }
+        return resultUntil to alreadyLocked
+    }
+
+    suspend fun setGrayscaleSystemEnabledByApp(enabledByApp: Boolean) {
+        context.securityDataStore.edit { prefs ->
+            prefs[KEY_GRAYSCALE_SYSTEM_BY_APP] = enabledByApp
+        }
+    }
+
+    /**
+     * Clears an expired 2-hour Grayscale lock.
+     * Returns true ONLY if the app had turned on system-wide grayscale and should now restore it.
+     */
+    suspend fun clearExpiredGrayscaleLock(
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        var shouldRestoreSystem = false
+        context.securityDataStore.edit { prefs ->
+            val until = prefs[KEY_GRAYSCALE_LOCK_UNTIL_EPOCH] ?: 0L
+            if (until > 0L && !GrayscaleHelper.isLocked(until, nowEpochMs)) {
+                shouldRestoreSystem = prefs[KEY_GRAYSCALE_SYSTEM_BY_APP] ?: false
+                prefs.remove(KEY_GRAYSCALE_LOCK_UNTIL_EPOCH)
+                prefs[KEY_GRAYSCALE_SYSTEM_BY_APP] = false
+            }
+        }
+        return shouldRestoreSystem
     }
 
     val studySessionsFlow: Flow<List<StudySessionRecord>> = context.securityDataStore.data.map { prefs ->
@@ -963,7 +1018,14 @@ class SecurityStateStore @Inject constructor(
     }
 
     suspend fun setLauncherMonochromeIcons(monochrome: Boolean) {
-        context.securityDataStore.edit { it[KEY_LAUNCHER_MONOCHROME_ICONS] = monochrome }
+        val now = System.currentTimeMillis()
+        context.securityDataStore.edit { prefs ->
+            val lockUntil = prefs[KEY_GRAYSCALE_LOCK_UNTIL_EPOCH] ?: 0L
+            if (GrayscaleHelper.isLocked(lockUntil, now) && !monochrome) {
+                return@edit
+            }
+            prefs[KEY_LAUNCHER_MONOCHROME_ICONS] = monochrome
+        }
     }
 
     suspend fun setLauncherExamGoal(examName: String, examDateIso: String) {

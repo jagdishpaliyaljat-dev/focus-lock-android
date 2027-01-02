@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
+import com.focuslock.service.study.GrayscaleHelper
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.TapTimerEngine
 import com.focuslock.service.study.TapTimerPhase
@@ -90,33 +91,33 @@ fun IosHomeContent(
     onTapTimerToggle: () -> Unit = {},
     onOpenTapTimeline: () -> Unit = {},
     onZenModeClick: () -> Unit = {},
+    onDoubleTapGrayscale: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
-    onOpenSettings: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
-    val active = state.activeStatusLabel != null
-    val islandLabel = when (state.pomodoroState.phase) {
-        PomodoroPhase.STUDY -> "${state.pomodoroState.subject} · ${pomodoroCountdownText ?: ""}".trim()
-        PomodoroPhase.BREAK -> "Break · ${pomodoroCountdownText ?: ""}".trim()
-        PomodoroPhase.IDLE -> state.activeStatusLabel ?: "Focus Lock"
-    }
-    val islandTrailing = when {
-        state.hiddenBlockedCount > 0 -> "${state.hiddenBlockedCount} hidden"
-        state.streakDays > 0 -> "${state.streakDays}d"
-        else -> null
-    }
     val studyDockBadge = when (state.pomodoroState.phase) {
         PomodoroPhase.STUDY, PomodoroPhase.BREAK -> pomodoroCountdownText?.substringBefore(":")
         PomodoroPhase.IDLE -> if (state.quickFocusRemainingMin > 0) "${state.quickFocusRemainingMin}m" else null
     }
     val studyActive = state.pomodoroState.phase != PomodoroPhase.IDLE || state.quickFocusRemainingMin > 0
+    val grayscaleLocked = GrayscaleHelper.isLocked(state.grayscaleLockedUntilEpochMs, nowTickMs)
+    val grayscaleRemaining = if (grayscaleLocked) {
+        GrayscaleHelper.formatRemaining(
+            GrayscaleHelper.remainingSeconds(state.grayscaleLockedUntilEpochMs, nowTickMs)
+        )
+    } else null
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { onDoubleTapGrayscale() }
+                )
+            }
             .pointerInput(Unit) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
@@ -144,36 +145,19 @@ fun IosHomeContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = 16.dp),
+                .padding(top = 24.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Dynamic Island live focus pill + discreet Customize trigger
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(modifier = Modifier.align(Alignment.Center)) {
-                    DynamicIslandPill(
-                        label = islandLabel,
-                        active = active || studyActive,
-                        palette = palette,
-                        trailingText = islandTrailing,
-                        onClick = onIslandClick
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "Customize launcher",
-                    tint = palette.muted,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenSettings)
-                        .padding(7.dp)
+            if (grayscaleRemaining != null) {
+                Text(
+                    text = "GRAYSCALE · $grayscaleRemaining LEFT",
+                    style = MaterialTheme.typography.labelSmall.tabular().copy(letterSpacing = 0.9.sp),
+                    color = palette.muted,
+                    modifier = Modifier.padding(bottom = 12.dp)
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
-
-            // 2. Clean iOS-style clock + date
+            // Clean iOS-style clock + date
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -560,7 +544,6 @@ fun IosAppLibraryContent(
     palette: IosLauncherPalette,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
-    onOpenSettings: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
@@ -667,15 +650,6 @@ fun IosAppLibraryContent(
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                 color = palette.muted,
                 modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "Customize",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = palette.accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
             )
         }
 

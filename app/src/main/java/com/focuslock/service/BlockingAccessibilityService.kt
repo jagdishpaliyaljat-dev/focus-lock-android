@@ -20,6 +20,8 @@ import com.focuslock.service.blocking.UsageLimitChecker
 import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.SettingsFeatureGuard
 import com.focuslock.service.security.TamperScreenDetector
+import com.focuslock.service.study.GrayscaleHelper
+import com.focuslock.service.study.SystemGrayscaleController
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +56,7 @@ class BlockingAccessibilityService : AccessibilityService() {
     @Volatile private var lastShortFormBounceAt: Long = 0L
     @Volatile private var lastUrlBounceAt: Long = 0L
     @Volatile private var lastSplitBounceAt: Long = 0L
+    @Volatile private var lastGrayscaleCheckAt: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -141,6 +144,16 @@ class BlockingAccessibilityService : AccessibilityService() {
         }
 
         val zenModeActive = blockingStateStore.isZenModeActiveNow()
+        val grayscaleLocked = blockingStateStore.isGrayscaleLockedNow()
+
+        if (grayscaleLocked && now - lastGrayscaleCheckAt >= 3_000L) {
+            lastGrayscaleCheckAt = now
+            if (SystemGrayscaleController.hasWriteSecureSettings(this) &&
+                !SystemGrayscaleController.isSystemGrayscaleOn(this)
+            ) {
+                SystemGrayscaleController.setSystemGrayscale(this, true)
+            }
+        }
 
         // 0b. Zen Mode (2h no-bypass): only calls remain available — bounce Settings, OEM Security,
         //     and Package Installer immediately with no exceptions.
@@ -163,9 +176,13 @@ class BlockingAccessibilityService : AccessibilityService() {
         if (isSettings || isOemSecurity) {
             val checkFeatureGuard = prefs.blockedSettingsFeatures.isNotEmpty() &&
                 (!prefs.settingsFeaturesOnlyDuringFocus || studyOrFocusActive)
-            if (uninstallProtectionActive || checkFeatureGuard) {
+            if (uninstallProtectionActive || checkFeatureGuard || grayscaleLocked) {
                 val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
                 val cls = event.className?.toString()
+                if (grayscaleLocked && GrayscaleHelper.isColorCorrectionSettingsScreen(cls, texts)) {
+                    bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Grayscale locked · 2h")
+                    return
+                }
                 if (uninstallProtectionActive && TamperScreenDetector.isSensitiveSettingsScreen(cls, texts)) {
                     bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Focus Lock settings page")
                     return

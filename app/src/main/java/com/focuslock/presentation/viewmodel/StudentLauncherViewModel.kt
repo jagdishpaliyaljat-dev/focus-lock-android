@@ -18,6 +18,7 @@ import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.security.StudentLauncherPrefs
+import com.focuslock.service.study.GrayscaleHelper
 import com.focuslock.service.study.MockTestEngine
 import com.focuslock.service.study.MockTestState
 import com.focuslock.service.study.OfflineDownloadPolicy
@@ -25,6 +26,7 @@ import com.focuslock.service.study.OfflineDownloadState
 import com.focuslock.service.study.PomodoroEngine
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
+import com.focuslock.service.study.SystemGrayscaleController
 import com.focuslock.service.study.TapTimerState
 import com.focuslock.util.DndHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -74,7 +76,9 @@ data class StudentLauncherUiState(
     val mockTestActive: Boolean = false,
     val lastCompletedMockSummary: MockTestCompletionSummary? = null,
     val vpnRunning: Boolean = false,
-    val tapTimerState: TapTimerState = TapTimerState()
+    val tapTimerState: TapTimerState = TapTimerState(),
+    val grayscaleLockedUntilEpochMs: Long = 0L,
+    val grayscaleLockedNow: Boolean = false
 )
 
 @HiltViewModel
@@ -258,7 +262,9 @@ class StudentLauncherViewModel @Inject constructor(
             mockTestActive = mockTestActive,
             lastCompletedMockSummary = completionSummary,
             vpnRunning = vpnRunning,
-            tapTimerState = tapTimer
+            tapTimerState = tapTimer,
+            grayscaleLockedUntilEpochMs = study.focusPrefs.grayscaleLockUntilEpochMs,
+            grayscaleLockedNow = study.focusPrefs.isGrayscaleLocked(nowEpoch)
         )
     }.stateIn(
         scope = viewModelScope,
@@ -342,6 +348,16 @@ class StudentLauncherViewModel @Inject constructor(
                         completedNaturally = true
                     )
                 }
+            }
+
+            // 4. Grayscale 2-hour lock expiration
+            val grayUntil = currentPrefs.grayscaleLockUntilEpochMs
+            if (grayUntil > 0L && !GrayscaleHelper.isLocked(grayUntil, nowEpoch)) {
+                val shouldRestore = securityStateStore.clearExpiredGrayscaleLock(nowEpoch)
+                if (shouldRestore) {
+                    SystemGrayscaleController.setSystemGrayscale(context, false)
+                }
+                blockingStateStore.refresh()
             }
         }
     }
@@ -532,6 +548,32 @@ class StudentLauncherViewModel @Inject constructor(
             DndHelper.setStudyDndActive(context, true)
             blockingStateStore.refresh()
             FilteringVpnService.refreshMode(context, true)
+        }
+    }
+
+    /**
+     * Triggered by double-tapping the Home screen.
+     * Turns on Grayscale Mode and locks it for 2 hours with zero early disable/change.
+     */
+    fun activateGrayscale2h(
+        onResult: (alreadyLocked: Boolean, systemWideApplied: Boolean, remainingText: String) -> Unit = { _, _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val nowEpoch = System.currentTimeMillis()
+            val (lockUntil, alreadyLocked) = securityStateStore.activateGrayscaleLock2h(nowEpoch)
+            val remainingText = GrayscaleHelper.formatRemaining(
+                GrayscaleHelper.remainingSeconds(lockUntil, nowEpoch)
+            )
+            var systemWideApplied = SystemGrayscaleController.hasWriteSecureSettings(context) &&
+                SystemGrayscaleController.isSystemGrayscaleOn(context)
+            if (SystemGrayscaleController.hasWriteSecureSettings(context) && !systemWideApplied) {
+                systemWideApplied = SystemGrayscaleController.setSystemGrayscale(context, true)
+                if (systemWideApplied && !alreadyLocked) {
+                    securityStateStore.setGrayscaleSystemEnabledByApp(true)
+                }
+            }
+            blockingStateStore.refresh()
+            onResult(alreadyLocked, systemWideApplied, remainingText)
         }
     }
 
