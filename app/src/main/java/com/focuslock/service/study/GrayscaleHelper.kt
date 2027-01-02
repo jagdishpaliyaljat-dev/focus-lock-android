@@ -152,7 +152,7 @@ object SystemGrayscaleController {
         val decor = window.decorView
         if (enabled) {
             val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setToSaturation(0f) })
+                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
             }
             decor.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
         } else {
