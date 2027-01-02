@@ -32,12 +32,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Verifies that StudentLauncherViewModel hides and automatically restores apps
  * whenever BlockingStateStore emits a new blockingStateVersion (even if activeRuleCount
  * stays unchanged or schedule/location flips in real time).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33])
 class StudentLauncherViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
@@ -63,7 +68,7 @@ class StudentLauncherViewModelTest {
     }
 
     @Test
-    fun blockingStateVersionChangeDynamicallyHidesAndRestoresPinnedApp() = runTest {
+    fun blockingStateVersionChangeDynamicallyHidesAndRestoresPinnedApp() = runTest(testDispatcher) {
         val pm = mockk<PackageManager>(relaxed = true)
         val context = mockk<Context>(relaxed = true)
         every { context.packageManager } returns pm
@@ -125,6 +130,12 @@ class StudentLauncherViewModelTest {
 
         val collector = launch { vm.uiState.collect {} }
         advanceUntilIdle()
+        // Wait for Dispatchers.IO inside refreshApps() to publish installed apps on JVM.
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (vm.uiState.value.homeApps.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(15)
+            advanceUntilIdle()
+        }
 
         // Initially unlocked: both pinned apps visible on Home & Drawer.
         assertEquals(
