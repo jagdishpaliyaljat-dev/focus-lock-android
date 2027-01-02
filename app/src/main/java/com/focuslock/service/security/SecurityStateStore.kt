@@ -14,6 +14,11 @@ import com.focuslock.service.study.OfflineDownloadPolicy
 import com.focuslock.service.study.OfflineDownloadState
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
+import com.focuslock.service.study.TapTimerEngine
+import com.focuslock.service.study.TapTimerPhase
+import com.focuslock.service.study.TapTimerSegment
+import com.focuslock.service.study.TapTimerSegmentType
+import com.focuslock.service.study.TapTimerState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -62,6 +67,7 @@ private val KEY_POMODORO_STATE_JSON = stringPreferencesKey("pomodoro_state_json"
 private val KEY_STUDY_SESSIONS_JSON = stringPreferencesKey("study_sessions_json")
 private val KEY_OFFLINE_STATE_JSON = stringPreferencesKey("offline_download_state_json")
 private val KEY_MOCK_TEST_STATE_JSON = stringPreferencesKey("mock_test_state_json")
+private val KEY_TAP_TIMER_STATE_JSON = stringPreferencesKey("tap_timer_state_json")
 private val KEY_BLOCKED_SETTINGS_FEATURES_JSON = stringPreferencesKey("blocked_settings_features_json")
 private val KEY_SETTINGS_FEATURES_ONLY_FOCUS = booleanPreferencesKey("settings_features_only_during_focus")
 
@@ -199,6 +205,57 @@ private data class StoredMockTestState(
             allowCalculator = state.allowCalculator,
             noBypass = state.noBypass,
             exitAttempts = state.exitAttempts
+        )
+    }
+}
+
+@Serializable
+private data class StoredTapTimerSegment(
+    val id: String,
+    val type: String = TapTimerSegmentType.SESSION.name,
+    val startEpochMs: Long,
+    val endEpochMs: Long,
+    val label: String = ""
+) {
+    fun toDomain(): TapTimerSegment = TapTimerSegment(
+        id = id,
+        type = runCatching { TapTimerSegmentType.valueOf(type) }.getOrDefault(TapTimerSegmentType.SESSION),
+        startEpochMs = startEpochMs,
+        endEpochMs = endEpochMs,
+        label = label
+    )
+
+    companion object {
+        fun fromDomain(segment: TapTimerSegment): StoredTapTimerSegment = StoredTapTimerSegment(
+            id = segment.id,
+            type = segment.type.name,
+            startEpochMs = segment.startEpochMs,
+            endEpochMs = segment.endEpochMs,
+            label = segment.label
+        )
+    }
+}
+
+@Serializable
+private data class StoredTapTimerState(
+    val phase: String = TapTimerPhase.IDLE.name,
+    val activeStartEpochMs: Long = 0L,
+    val lastStoppedEpochMs: Long = 0L,
+    val segments: List<StoredTapTimerSegment> = emptyList()
+) {
+    fun toDomain(): TapTimerState = TapTimerState(
+        phase = runCatching { TapTimerPhase.valueOf(phase) }.getOrDefault(TapTimerPhase.IDLE),
+        activeStartEpochMs = activeStartEpochMs,
+        lastStoppedEpochMs = lastStoppedEpochMs,
+        segments = segments.map { it.toDomain() }
+    )
+
+    companion object {
+        fun fromDomain(state: TapTimerState): StoredTapTimerState = StoredTapTimerState(
+            phase = state.phase.name,
+            activeStartEpochMs = state.activeStartEpochMs,
+            lastStoppedEpochMs = state.lastStoppedEpochMs,
+            segments = state.segments.map { StoredTapTimerSegment.fromDomain(it) }
         )
     }
 }
@@ -461,6 +518,74 @@ class SecurityStateStore @Inject constructor(
             runCatching { json.decodeFromString<List<StudySessionRecord>>(raw) }.getOrDefault(emptyList())
         }
     }.distinctUntilChanged()
+
+    val tapTimerStateFlow: Flow<TapTimerState> = context.securityDataStore.data.map { prefs ->
+        decodeTapTimerState(prefs[KEY_TAP_TIMER_STATE_JSON])
+    }.distinctUntilChanged()
+
+    suspend fun toggleTapTimer(nowEpochMs: Long = System.currentTimeMillis()): TapTimerSegment? {
+        var closedSegment: TapTimerSegment? = null
+        context.securityDataStore.edit { prefs ->
+            val current = decodeTapTimerState(prefs[KEY_TAP_TIMER_STATE_JSON])
+            val (next, closed) = TapTimerEngine.onTap(current, nowEpochMs = nowEpochMs)
+            closedSegment = closed
+            if (next != current) {
+                prefs[KEY_TAP_TIMER_STATE_JSON] = json.encodeToString(StoredTapTimerState.fromDomain(next))
+            }
+        }
+        val completed = closedSegment
+        if (completed != null && completed.type == TapTimerSegmentType.SESSION) {
+            val mins = (completed.durationSeconds / 60L).toInt()
+            if (mins >= 1) {
+                recordStudySession("Tap Timer", mins, completed.endEpochMs)
+            }
+        }
+        return completed
+    }
+
+    suspend fun endTapTimerDay(nowEpochMs: Long = System.currentTimeMillis()): TapTimerSegment? {
+        var closedSegment: TapTimerSegment? = null
+        context.securityDataStore.edit { prefs ->
+            val current = decodeTapTimerState(prefs[KEY_TAP_TIMER_STATE_JSON])
+            val (next, closed) = TapTimerEngine.endDay(current, nowEpochMs = nowEpochMs)
+            closedSegment = closed
+            if (next != current) {
+                prefs[KEY_TAP_TIMER_STATE_JSON] = json.encodeToString(StoredTapTimerState.fromDomain(next))
+            }
+        }
+        val completed = closedSegment
+        if (completed != null && completed.type == TapTimerSegmentType.SESSION) {
+            val mins = (completed.durationSeconds / 60L).toInt()
+            if (mins >= 1) {
+                recordStudySession("Tap Timer", mins, completed.endEpochMs)
+            }
+        }
+        return completed
+    }
+
+    suspend fun deleteTapTimerSegment(segmentId: String) {
+        context.securityDataStore.edit { prefs ->
+            val current = decodeTapTimerState(prefs[KEY_TAP_TIMER_STATE_JSON])
+            val next = TapTimerEngine.deleteSegment(current, segmentId)
+            if (next != current) {
+                prefs[KEY_TAP_TIMER_STATE_JSON] = json.encodeToString(StoredTapTimerState.fromDomain(next))
+            }
+        }
+    }
+
+    suspend fun clearTapTimerHistory() {
+        context.securityDataStore.edit { prefs ->
+            val current = decodeTapTimerState(prefs[KEY_TAP_TIMER_STATE_JSON])
+            val next = TapTimerEngine.clearHistory(current)
+            prefs[KEY_TAP_TIMER_STATE_JSON] = json.encodeToString(StoredTapTimerState.fromDomain(next))
+        }
+    }
+
+    private fun decodeTapTimerState(raw: String?): TapTimerState {
+        if (raw.isNullOrBlank()) return TapTimerState()
+        return runCatching { json.decodeFromString<StoredTapTimerState>(raw).toDomain() }
+            .getOrDefault(TapTimerState())
+    }
 
     suspend fun setShortFormBlockerEnabled(enabled: Boolean) {
         context.securityDataStore.edit { it[KEY_SHORT_FORM_BLOCKER] = enabled }

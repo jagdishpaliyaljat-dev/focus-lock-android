@@ -77,6 +77,8 @@ import com.focuslock.presentation.viewmodel.StudentLauncherViewModel
 import com.focuslock.service.study.MockTestEngine
 import com.focuslock.service.study.OfflineDownloadPolicy
 import com.focuslock.service.study.PomodoroPhase
+import com.focuslock.service.study.TapTimerEngine
+import com.focuslock.service.study.TapTimerPhase
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
@@ -107,6 +109,7 @@ fun StudentLauncherScreen(
     var showOfflineDialog by remember { mutableStateOf(false) }
     var showMockTestDialog by remember { mutableStateOf(false) }
     var showZenConfirmDialog by remember { mutableStateOf(false) }
+    var showTapTimelineDialog by remember { mutableStateOf(false) }
 
     val isIosStyle = StudentLauncherHelper.normalizeLauncherStyle(state.prefs.launcherStyle) ==
         StudentLauncherHelper.STYLE_IOS
@@ -123,10 +126,11 @@ fun StudentLauncherScreen(
 
     val liveSecondTickActive = state.pomodoroState.phase != PomodoroPhase.IDLE ||
         state.mockTestActive ||
+        state.tapTimerState.phase != TapTimerPhase.IDLE ||
         OfflineDownloadPolicy.isAllowanceWindowActive(state.offlineState, nowTick)
 
     // Tick every minute on minute boundaries (or every second while Pomodoro, Download Window,
-    // or Mock Test timer is active) so schedules, transitions, and blocked apps update live.
+    // Tap-Tap Timer/Gap, or Mock Test timer is active) so displays update live.
     LaunchedEffect(liveSecondTickActive) {
         while (true) {
             nowTick = System.currentTimeMillis()
@@ -210,6 +214,7 @@ fun StudentLauncherScreen(
                     dateText = dateText,
                     examDaysLeft = examDaysLeft,
                     pomodoroCountdownText = pomodoroCountdownText,
+                    nowTickMs = nowTick,
                     onClockClick = { StudentLauncherHelper.openClock(context) },
                     onIslandClick = {
                         if (state.pomodoroState.phase != PomodoroPhase.IDLE) showStudyDialog = true
@@ -218,6 +223,8 @@ fun StudentLauncherScreen(
                     onExamClick = { showExamDialog = true },
                     onGoalClick = { showGoalDialog = true },
                     onStudyClick = { showStudyDialog = true },
+                    onTapTimerToggle = viewModel::toggleTapTimer,
+                    onOpenTapTimeline = { showTapTimelineDialog = true },
                     onZenModeClick = { showZenConfirmDialog = true },
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
@@ -260,10 +267,13 @@ fun StudentLauncherScreen(
                     dateText = dateText,
                     examCountdownText = examCountdownText,
                     pomodoroCountdownText = pomodoroCountdownText,
+                    nowTickMs = nowTick,
                     onClockClick = { StudentLauncherHelper.openClock(context) },
                     onGoalClick = { showGoalDialog = true },
                     onFocusBadgeClick = { StudentLauncherHelper.openFocusLockApp(context) },
                     onStudyClick = { showStudyDialog = true },
+                    onTapTimerToggle = viewModel::toggleTapTimer,
+                    onOpenTapTimeline = { showTapTimelineDialog = true },
                     onZenModeClick = { showZenConfirmDialog = true },
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
@@ -627,6 +637,13 @@ fun StudentLauncherScreen(
                     }
                     Hairline()
                     DialogActionRow(
+                        text = "Tap-Tap Timer Timeline",
+                        accent = state.tapTimerState.phase != TapTimerPhase.IDLE
+                    ) {
+                        showLauncherSettings = false
+                        showTapTimelineDialog = true
+                    }
+                    DialogActionRow(
                         text = if (state.offlineState.zeroInternetEnabled) "Zero-Internet & Downloads (ON)" else "Zero-Internet & Downloads",
                         accent = state.offlineState.zeroInternetEnabled
                     ) {
@@ -864,6 +881,18 @@ fun StudentLauncherScreen(
             }
         )
     }
+
+    // Full saved Tap-Tap Timer Timeline modal
+    if (showTapTimelineDialog) {
+        TapTimerTimelineDialog(
+            state = state.tapTimerState,
+            onToggle = viewModel::toggleTapTimer,
+            onEndDay = viewModel::endTapTimerDay,
+            onDeleteSegment = viewModel::deleteTapTimerSegment,
+            onClearHistory = viewModel::clearTapTimerHistory,
+            onDismiss = { showTapTimelineDialog = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -874,10 +903,13 @@ private fun MinimalHomeContent(
     dateText: String,
     examCountdownText: String?,
     pomodoroCountdownText: String?,
+    nowTickMs: Long = System.currentTimeMillis(),
     onClockClick: () -> Unit,
     onGoalClick: () -> Unit,
     onFocusBadgeClick: () -> Unit,
     onStudyClick: () -> Unit,
+    onTapTimerToggle: () -> Unit = {},
+    onOpenTapTimeline: () -> Unit = {},
     onZenModeClick: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
@@ -1001,12 +1033,36 @@ private fun MinimalHomeContent(
 
         Spacer(Modifier.height(18.dp))
 
-        // One-tap 2h Zen Mode button (complete block, no bypass, calls only)
-        FocusChip(
-            text = "Zen Mode · 2h (Calls only)",
-            selected = true,
-            onClick = onZenModeClick
+        // One-tap 2h Zen Mode + Direct Tap-Tap Timer buttons
+        val tapPhase = state.tapTimerState.phase
+        val tapClock = TapTimerEngine.formatClockHms(
+            TapTimerEngine.liveElapsedSeconds(state.tapTimerState, nowTickMs)
         )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FocusChip(
+                text = when (tapPhase) {
+                    TapTimerPhase.RUNNING -> "Live $tapClock"
+                    TapTimerPhase.GAP -> "Gap $tapClock"
+                    TapTimerPhase.IDLE -> "Tap Timer"
+                },
+                selected = tapPhase != TapTimerPhase.IDLE,
+                onClick = onTapTimerToggle
+            )
+            FocusChip(
+                text = "Timeline",
+                selected = false,
+                onClick = onOpenTapTimeline
+            )
+            FocusChip(
+                text = "Zen · 2h",
+                selected = true,
+                onClick = onZenModeClick
+            )
+        }
 
         Spacer(Modifier.weight(1f))
 

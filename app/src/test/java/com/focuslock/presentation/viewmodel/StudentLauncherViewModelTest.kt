@@ -85,6 +85,7 @@ class StudentLauncherViewModelTest {
             )
         )
         every { securityStateStore.studySessionsFlow } returns flowOf(emptyList())
+        every { securityStateStore.tapTimerStateFlow } returns flowOf(com.focuslock.service.study.TapTimerState())
 
         val blockLogRepository = mockk<BlockLogRepository>()
         every { blockLogRepository.getDailyCounts(30) } returns flowOf(emptyList())

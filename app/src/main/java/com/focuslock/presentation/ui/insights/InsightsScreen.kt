@@ -25,7 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,12 +48,15 @@ import com.focuslock.presentation.ui.components.Hairline
 import com.focuslock.presentation.ui.components.ProgressTrack
 import com.focuslock.presentation.ui.components.ScreenHeader
 import com.focuslock.presentation.ui.components.SegmentedBar
+import com.focuslock.presentation.ui.launcher.TapTimerTimelineContent
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.InsightsUiState
 import com.focuslock.presentation.viewmodel.InsightsViewModel
 import com.focuslock.presentation.viewmodel.RecentBlockUi
 import com.focuslock.presentation.viewmodel.TargetStat
+import com.focuslock.service.study.TapTimerPhase
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,6 +77,15 @@ fun InsightsScreen(
     val prevWeek = uiState.blockedPrevWeek
     val deltaPct = if (prevWeek > 0) ((uiState.blockedThisWeek - prevWeek) * 100 / prevWeek) else null
     val deltaDown = (deltaPct ?: 0) <= 0
+    var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(uiState.tapTimerState.phase, uiState.tapTimerState.activeStartedAtEpochMs) {
+        while (uiState.tapTimerState.phase != TapTimerPhase.IDLE) {
+            nowTickMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+        nowTickMs = System.currentTimeMillis()
+    }
 
     FocusBackground {
         Column(
@@ -168,6 +182,17 @@ fun InsightsScreen(
                     }
                 }
             }
+
+            // 1c. Tap-Tap Timer & full chronological Session + Gap timeline
+            TapTimerTimelineContent(
+                state = uiState.tapTimerState,
+                nowTickMs = nowTickMs,
+                onToggle = viewModel::toggleTapTimer,
+                onEndDay = viewModel::endTapTimerDay,
+                onDeleteSegment = viewModel::deleteTapTimerSegment,
+                onClearHistory = viewModel::clearTapTimerHistory,
+                showHeaderTitle = true
+            )
 
             // 2. Minimal bar trend chart
             TrendCard(uiState = uiState)

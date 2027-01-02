@@ -13,6 +13,7 @@ import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.study.PomodoroEngine
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
+import com.focuslock.service.study.TapTimerState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,7 @@ data class HomeUiState(
     val quickFocusRemainingMin: Int = 0,
     val quickFocusMinutes: Int = 25,
     val pomodoroState: PomodoroState = PomodoroState(),
+    val tapTimerState: TapTimerState = TapTimerState(),
     val examLockActive: Boolean = false,
     val bedtimeShieldEnabled: Boolean = false
 )
@@ -52,16 +54,18 @@ class HomeViewModel @Inject constructor(
         blockingStateStore.activeRuleCount,
         blockingStateStore.locationActiveRuleIdsFlow,
         blockingStateStore.quickFocusRemainingMin,
-        securityStateStore.focusModePrefsFlow
-    ) { activeCount, locationIds, quickRemaining, prefs ->
-        LiveStatus(activeCount, locationIds, quickRemaining, prefs)
+        securityStateStore.focusModePrefsFlow,
+        securityStateStore.tapTimerStateFlow
+    ) { activeCount, locationIds, quickRemaining, prefs, tapTimer ->
+        LiveStatus(activeCount, locationIds, quickRemaining, prefs, tapTimer)
     }
 
     private data class LiveStatus(
         val activeCount: Int,
         val locationIds: Set<String>,
         val quickRemaining: Int,
-        val prefs: com.focuslock.service.security.FocusModePrefs
+        val prefs: com.focuslock.service.security.FocusModePrefs,
+        val tapTimer: TapTimerState
     )
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -86,6 +90,7 @@ class HomeViewModel @Inject constructor(
             quickFocusRemainingMin = liveStatus.quickRemaining,
             quickFocusMinutes = liveStatus.prefs.quickFocusMinutes,
             pomodoroState = liveStatus.prefs.pomodoroState,
+            tapTimerState = liveStatus.tapTimer,
             examLockActive = examLock,
             bedtimeShieldEnabled = liveStatus.prefs.bedtimeShieldEnabled
         )
@@ -94,6 +99,10 @@ class HomeViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = HomeUiState()
     )
+
+    fun toggleTapTimer() {
+        viewModelScope.launch { securityStateStore.toggleTapTimer() }
+    }
 
     fun startQuickFocus(minutes: Int) {
         viewModelScope.launch {

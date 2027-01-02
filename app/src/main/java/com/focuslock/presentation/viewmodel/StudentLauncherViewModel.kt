@@ -25,6 +25,7 @@ import com.focuslock.service.study.OfflineDownloadState
 import com.focuslock.service.study.PomodoroEngine
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
+import com.focuslock.service.study.TapTimerState
 import com.focuslock.util.DndHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -72,7 +73,8 @@ data class StudentLauncherUiState(
     val mockTestState: MockTestState = MockTestState(),
     val mockTestActive: Boolean = false,
     val lastCompletedMockSummary: MockTestCompletionSummary? = null,
-    val vpnRunning: Boolean = false
+    val vpnRunning: Boolean = false,
+    val tapTimerState: TapTimerState = TapTimerState()
 )
 
 @HiltViewModel
@@ -160,9 +162,10 @@ class StudentLauncherViewModel @Inject constructor(
 
     private val transientFlow = combine(
         mockCompletionSummary,
-        FilteringVpnService.isRunning
-    ) { summary, vpnRunning ->
-        summary to vpnRunning
+        FilteringVpnService.isRunning,
+        securityStateStore.tapTimerStateFlow
+    ) { summary, vpnRunning, tapTimer ->
+        Triple(summary, vpnRunning, tapTimer)
     }
 
     val uiState: StateFlow<StudentLauncherUiState> = combine(
@@ -170,7 +173,7 @@ class StudentLauncherViewModel @Inject constructor(
         blockingSnapshotFlow,
         studySnapshotFlow,
         transientFlow
-    ) { inputs, blocking, study, (completionSummary, vpnRunning) ->
+    ) { inputs, blocking, study, (completionSummary, vpnRunning, tapTimer) ->
         val nowEpoch = System.currentTimeMillis()
         val allowlistActive = blocking.allowlistInfo != null
         val examLockActive = study.focusPrefs.isExamLockActive(nowEpoch)
@@ -254,7 +257,8 @@ class StudentLauncherViewModel @Inject constructor(
             mockTestState = study.focusPrefs.mockTestState,
             mockTestActive = mockTestActive,
             lastCompletedMockSummary = completionSummary,
-            vpnRunning = vpnRunning
+            vpnRunning = vpnRunning,
+            tapTimerState = tapTimer
         )
     }.stateIn(
         scope = viewModelScope,
@@ -564,6 +568,30 @@ class StudentLauncherViewModel @Inject constructor(
 
     fun dismissMockSummary() {
         mockCompletionSummary.value = null
+    }
+
+    fun toggleTapTimer() {
+        viewModelScope.launch {
+            securityStateStore.toggleTapTimer()
+        }
+    }
+
+    fun endTapTimerDay() {
+        viewModelScope.launch {
+            securityStateStore.endTapTimerDay()
+        }
+    }
+
+    fun deleteTapTimerSegment(segmentId: String) {
+        viewModelScope.launch {
+            securityStateStore.deleteTapTimerSegment(segmentId)
+        }
+    }
+
+    fun clearTapTimerHistory() {
+        viewModelScope.launch {
+            securityStateStore.clearTapTimerHistory()
+        }
     }
 
     private fun isEffectivelyBlocked(

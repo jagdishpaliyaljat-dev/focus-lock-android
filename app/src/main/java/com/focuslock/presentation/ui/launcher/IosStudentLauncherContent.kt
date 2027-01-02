@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.sp
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
 import com.focuslock.service.study.PomodoroPhase
+import com.focuslock.service.study.TapTimerEngine
+import com.focuslock.service.study.TapTimerPhase
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -79,11 +81,14 @@ fun IosHomeContent(
     dateText: String,
     examDaysLeft: Long?,
     pomodoroCountdownText: String?,
+    nowTickMs: Long = System.currentTimeMillis(),
     onClockClick: () -> Unit,
     onIslandClick: () -> Unit,
     onExamClick: () -> Unit,
     onGoalClick: () -> Unit,
     onStudyClick: () -> Unit,
+    onTapTimerToggle: () -> Unit = {},
+    onOpenTapTimeline: () -> Unit = {},
     onZenModeClick: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
@@ -251,51 +256,103 @@ fun IosHomeContent(
                     )
                 }
 
-                IosGlassCard(
-                    palette = palette,
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 24.dp,
-                    contentPadding = 15.dp,
-                    onClick = onStudyClick
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "TODAY",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                            color = palette.muted,
-                            modifier = Modifier.weight(1f)
+                val tapPhase = state.tapTimerState.phase
+                val tapElapsedSec = TapTimerEngine.liveElapsedSeconds(state.tapTimerState, nowTickMs)
+                val tapClockText = TapTimerEngine.formatClockHms(tapElapsedSec)
+                val tapAccent = when (tapPhase) {
+                    TapTimerPhase.RUNNING -> palette.accent
+                    TapTimerPhase.GAP -> Color(0xFFD9822B)
+                    TapTimerPhase.IDLE -> palette.muted
+                }
+                val tapCardShape = RoundedCornerShape(24.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(tapCardShape)
+                        .background(palette.glassFill)
+                        .border(
+                            BorderStroke(
+                                if (tapPhase == TapTimerPhase.IDLE) 0.75.dp else 1.25.dp,
+                                if (tapPhase == TapTimerPhase.IDLE) palette.glassBorder else tapAccent.copy(alpha = 0.55f)
+                            ),
+                            tapCardShape
                         )
-                        MiniStudyRing(
-                            progress = (state.todayStudyMinutes / 240f).coerceIn(0.06f, 1f),
-                            trackColor = palette.ink.copy(alpha = 0.10f),
-                            accentColor = palette.accent
+                        .combinedClickable(
+                            onClick = onTapTimerToggle,
+                            onLongClick = onOpenTapTimeline
+                        )
+                        .padding(15.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (tapPhase != TapTimerPhase.IDLE) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(tapAccent)
+                                    )
+                                }
+                                Text(
+                                    text = when (tapPhase) {
+                                        TapTimerPhase.RUNNING -> "LIVE"
+                                        TapTimerPhase.GAP -> "GAP"
+                                        TapTimerPhase.IDLE -> "TODAY"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                    color = tapAccent,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = "Timeline",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onOpenTapTimeline)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = when (tapPhase) {
+                                TapTimerPhase.RUNNING -> tapClockText
+                                TapTimerPhase.GAP -> tapClockText
+                                TapTimerPhase.IDLE -> StudentLauncherHelper.formatStudyTotal(state.todayStudyMinutes)
+                            },
+                            style = MaterialTheme.typography.displaySmall.tabular().copy(
+                                fontSize = if (tapPhase != TapTimerPhase.IDLE && tapClockText.length > 5) 24.sp else 30.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (tapPhase == TapTimerPhase.GAP) tapAccent else palette.ink,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = when (tapPhase) {
+                                TapTimerPhase.RUNNING -> "Tap to stop · gap starts"
+                                TapTimerPhase.GAP -> "Tap to start next"
+                                TapTimerPhase.IDLE -> if (state.streakDays > 0) {
+                                    "${state.streakDays}d · Tap to start"
+                                } else {
+                                    "Tap to start timer"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = StudentLauncherHelper.formatStudyTotal(state.todayStudyMinutes),
-                        style = MaterialTheme.typography.displaySmall.tabular().copy(
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = palette.ink,
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (state.streakDays > 0) {
-                            "${state.streakDays}d streak · studied"
-                        } else {
-                            "Tap to start timer"
-                        },
-                        style = MaterialTheme.typography.bodySmall.tabular(),
-                        color = palette.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
 

@@ -26,15 +26,19 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,7 +72,11 @@ import com.focuslock.presentation.ui.components.StatusPill
 import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.HomeViewModel
+import com.focuslock.service.study.TapTimerEngine
+import com.focuslock.service.study.TapTimerPhase
+import com.focuslock.service.study.TapTimerState
 import com.focuslock.util.PermissionUtils
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -79,6 +87,7 @@ fun HomeScreen(
     onAddRule: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenInsights: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -89,6 +98,15 @@ fun HomeScreen(
     }
     var hasBgLocation by remember {
         mutableStateOf(PermissionUtils.hasBackgroundLocation(context))
+    }
+    var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(state.tapTimerState.phase, state.tapTimerState.activeStartedAtEpochMs) {
+        while (state.tapTimerState.phase != TapTimerPhase.IDLE) {
+            nowTickMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+        nowTickMs = System.currentTimeMillis()
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -191,6 +209,14 @@ fun HomeScreen(
                 onExamHallPreset = viewModel::activateExamHallPreset,
                 onNightSleepPreset = viewModel::activateNightSleepPreset,
                 onOpenRules = onOpenRules
+            )
+
+            // Direct 1-tap stopwatch + automatic gap counter (synced with Student Launcher & Insights)
+            TapTimerCard(
+                tapTimer = state.tapTimerState,
+                nowTickMs = nowTickMs,
+                onToggle = viewModel::toggleTapTimer,
+                onOpenTimeline = onOpenInsights
             )
 
             // Conditional alert — hidden completely when everything is healthy
@@ -675,6 +701,93 @@ private fun StudyPomodoroCard(
             FocusChip(text = "Exam Hall 90m", selected = false, onClick = onExamHallPreset)
             FocusChip(text = "Night Sleep", selected = false, onClick = onNightSleepPreset)
             FocusChip(text = "Library 15m", selected = false, onClick = onOpenRules)
+        }
+    }
+}
+
+@Composable
+private fun TapTimerCard(
+    tapTimer: TapTimerState,
+    nowTickMs: Long,
+    onToggle: () -> Unit,
+    onOpenTimeline: () -> Unit
+) {
+    val elapsedSec = TapTimerEngine.liveElapsedSeconds(tapTimer, nowTickMs)
+    val clock = TapTimerEngine.formatClockHms(elapsedSec)
+    val isRunning = tapTimer.phase == TapTimerPhase.RUNNING
+    val isGap = tapTimer.phase == TapTimerPhase.GAP
+
+    FocusCard(
+        cornerRadius = 22.dp,
+        contentPadding = 16.dp,
+        containerColor = when {
+            isRunning -> P.accentSoft
+            isGap -> P.warnSoft
+            else -> P.surfaceElevated
+        },
+        borderColor = when {
+            isRunning -> P.accent.copy(alpha = 0.35f)
+            isGap -> P.warn.copy(alpha = 0.35f)
+            else -> P.line
+        },
+        onClick = onToggle
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Eyebrow(
+                    when {
+                        isRunning -> "Tap timer · LIVE"
+                        isGap -> "Tap timer · GAP counting"
+                        else -> "Tap-Tap Timer"
+                    }
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        isRunning -> clock
+                        isGap -> "Gap $clock"
+                        else -> "Tap to start instantly"
+                    },
+                    style = MaterialTheme.typography.titleLarge.tabular().copy(fontWeight = FontWeight.SemiBold),
+                    color = when {
+                        isRunning -> P.accentDeep
+                        isGap -> P.warn
+                        else -> P.ink
+                    }
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = when {
+                        isRunning -> "Tap card to stop & start gap counter"
+                        isGap -> "Tap card to start next session"
+                        else -> "Auto-tracks focus sessions & gaps"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = P.muted
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompactButton(
+                    text = if (isRunning) "Stop" else "Start",
+                    icon = if (isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    accent = !isRunning,
+                    dark = isRunning,
+                    onClick = onToggle
+                )
+                FocusChip(
+                    text = "Timeline",
+                    selected = false,
+                    onClick = onOpenTimeline
+                )
+            }
         }
     }
 }

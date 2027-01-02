@@ -64,6 +64,7 @@ class HomeViewModelTest {
         every { blockingStateStore.quickFocusRemainingMin } returns MutableStateFlow(0)
         every { blockingStateStore.focusModePrefs } returns FocusModePrefs(quickFocusMinutes = 25)
         every { securityStateStore.focusModePrefsFlow } returns flowOf(FocusModePrefs(quickFocusMinutes = 25))
+        every { securityStateStore.tapTimerStateFlow } returns flowOf(com.focuslock.service.study.TapTimerState())
 
         val vm = HomeViewModel(
             ruleRepository = ruleRepository,

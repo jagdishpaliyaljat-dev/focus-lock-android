@@ -6,6 +6,7 @@ import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.BlockType
 import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.security.StudySessionRecord
+import com.focuslock.service.study.TapTimerState
 import com.focuslock.util.WeeklyReportBuilder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,6 +62,7 @@ data class InsightsUiState(
     val studyMinutesWeek: Int = 0,
     val studyBySubject: List<Pair<String, Int>> = emptyList(),
     val studySessions: List<StudySessionRecord> = emptyList(),
+    val tapTimerState: TapTimerState = TapTimerState(),
     val pomodoroRunning: Boolean = false,
     val pomodoroSecondsLeft: Int = 25 * 60,
     val pomodoroMode: String = "Focus"
@@ -69,7 +71,7 @@ data class InsightsUiState(
 @HiltViewModel
 class InsightsViewModel @Inject constructor(
     private val blockLogRepository: BlockLogRepository,
-    securityStateStore: SecurityStateStore
+    private val securityStateStore: SecurityStateStore
 ) : ViewModel() {
 
     private val pomodoroRunning = MutableStateFlow(false)
@@ -78,6 +80,7 @@ class InsightsViewModel @Inject constructor(
     private val selectedRangeDays = MutableStateFlow(7)
     private val baseStats = MutableStateFlow(BaseStats())
     private val studySessions = securityStateStore.studySessionsFlow
+    private val tapTimerState = securityStateStore.tapTimerStateFlow
 
     private data class BaseStats(
         val blockedToday: Int = 0,
@@ -201,12 +204,14 @@ class InsightsViewModel @Inject constructor(
 
     val uiState: StateFlow<InsightsUiState> = combine(
         statsStateFlow,
-        pomodoroFlow
-    ) { stats, (running, secondsLeft, mode) ->
+        pomodoroFlow,
+        tapTimerState
+    ) { stats, (running, secondsLeft, mode), tapTimer ->
         stats.copy(
             pomodoroRunning = running,
             pomodoroSecondsLeft = secondsLeft,
-            pomodoroMode = mode
+            pomodoroMode = mode,
+            tapTimerState = tapTimer
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InsightsUiState())
 
@@ -220,6 +225,22 @@ class InsightsViewModel @Inject constructor(
     }
 
     fun refresh() = refreshBaseStats()
+
+    fun toggleTapTimer() {
+        viewModelScope.launch { securityStateStore.toggleTapTimer() }
+    }
+
+    fun endTapTimerDay() {
+        viewModelScope.launch { securityStateStore.endTapTimerDay() }
+    }
+
+    fun deleteTapTimerSegment(segmentId: String) {
+        viewModelScope.launch { securityStateStore.deleteTapTimerSegment(segmentId) }
+    }
+
+    fun clearTapTimerHistory() {
+        viewModelScope.launch { securityStateStore.clearTapTimerHistory() }
+    }
 
     fun buildWeeklyReport(): String {
         val state = uiState.value

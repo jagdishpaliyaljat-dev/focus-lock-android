@@ -92,7 +92,8 @@ fun MainNavHost(
                 HomeScreen(
                     onAddRule = { navController.navigate(Routes.ruleEditor()) },
                     onOpenRules = { navigateToTab(Routes.RULES) },
-                    onOpenSettings = { navigateToTab(Routes.SETTINGS) }
+                    onOpenSettings = { navigateToTab(Routes.SETTINGS) },
+                    onOpenInsights = { navigateToTab(Routes.INSIGHTS) }
                 )
             }
             composable(Routes.RULES) {
