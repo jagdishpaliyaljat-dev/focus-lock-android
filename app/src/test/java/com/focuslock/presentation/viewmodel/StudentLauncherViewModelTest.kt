@@ -72,17 +72,11 @@ class StudentLauncherViewModelTest {
             applicationInfo = appInfo
             exported = true
         }
-        val pkgInfo = PackageInfo().apply {
-            packageName = pkg
-            applicationInfo = appInfo
-            activities = arrayOf(actInfo)
+        val resolveInfo = android.content.pm.ResolveInfo().apply {
+            activityInfo = actInfo
         }
-        shadowPm.installPackage(pkgInfo)
-        shadowPm.addOrUpdateActivity(actInfo)
-        val filter = IntentFilter(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        shadowPm.addIntentFilterForActivity(ComponentName(pkg, actInfo.name), filter)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        shadowPm.addResolveInfoForIntent(launcherIntent, resolveInfo)
     }
 
     @Test
