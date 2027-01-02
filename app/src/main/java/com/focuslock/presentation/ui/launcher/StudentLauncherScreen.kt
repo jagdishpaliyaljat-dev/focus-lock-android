@@ -34,8 +34,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,7 +50,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,10 +74,10 @@ import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
 import com.focuslock.presentation.viewmodel.StudentLauncherViewModel
+import com.focuslock.service.study.MockTestEngine
 import com.focuslock.service.study.OfflineDownloadPolicy
 import com.focuslock.service.study.PomodoroPhase
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -92,7 +89,6 @@ private val dateFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.get
 fun StudentLauncherScreen(
     viewModel: StudentLauncherViewModel,
     drawerOpen: Boolean,
-    homeResetSignal: Int = 0,
     onSetDrawerOpen: (Boolean) -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     onRequestVpnPermission: (onGranted: () -> Unit) -> Unit = { it() },
@@ -101,7 +97,6 @@ fun StudentLauncherScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
 
     var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var selectedApp by remember { mutableStateOf<LauncherAppItem?>(null) }
@@ -109,8 +104,8 @@ fun StudentLauncherScreen(
     var showGoalDialog by remember { mutableStateOf(false) }
     var showLauncherSettings by remember { mutableStateOf(false) }
     var showExamDialog by remember { mutableStateOf(false) }
-
-    val pagerState = rememberPagerState(initialPage = 1, pageCount = { 2 })
+    var showOfflineDialog by remember { mutableStateOf(false) }
+    var showMockTestDialog by remember { mutableStateOf(false) }
 
     val isIosStyle = StudentLauncherHelper.normalizeLauncherStyle(state.prefs.launcherStyle) ==
         StudentLauncherHelper.STYLE_IOS
@@ -123,12 +118,6 @@ fun StudentLauncherScreen(
 
     LaunchedEffect(state.mockTestActive) {
         onKeepScreenOnChanged(state.mockTestActive)
-    }
-
-    LaunchedEffect(homeResetSignal) {
-        if (homeResetSignal > 0 && pagerState.currentPage != 1) {
-            pagerState.animateScrollToPage(1)
-        }
     }
 
     val liveSecondTickActive = state.pomodoroState.phase != PomodoroPhase.IDLE ||
@@ -168,7 +157,7 @@ fun StudentLauncherScreen(
         else StudentLauncherHelper.formatPomodoroCountdown(state.pomodoroState.remainingSeconds(nowTick))
     }
 
-    // Full-screen Exam Hall Mode takes total priority over Home/Dashboard/Drawer.
+    // Full-screen Exam Hall Mode takes total priority over Home/Drawer.
     if (state.mockTestActive) {
         ExamHallOverlay(
             state = state.mockTestState,
@@ -184,10 +173,6 @@ fun StudentLauncherScreen(
     BackHandler(enabled = drawerOpen) {
         viewModel.clearSearch()
         onSetDrawerOpen(false)
-    }
-
-    BackHandler(enabled = !drawerOpen && pagerState.currentPage == 0) {
-        scope.launch { pagerState.animateScrollToPage(1) }
     }
 
     val bgModifier = if (isIosStyle) {
@@ -217,6 +202,34 @@ fun StudentLauncherScreen(
             label = "launcherMode"
         ) { isDrawer ->
             when {
+                isIosStyle && !isDrawer -> IosHomeContent(
+                    state = state,
+                    palette = iosPalette,
+                    timeText = timeText,
+                    dateText = dateText,
+                    examDaysLeft = examDaysLeft,
+                    pomodoroCountdownText = pomodoroCountdownText,
+                    onClockClick = { StudentLauncherHelper.openClock(context) },
+                    onIslandClick = {
+                        if (state.pomodoroState.phase != PomodoroPhase.IDLE) showStudyDialog = true
+                        else StudentLauncherHelper.openFocusLockApp(context)
+                    },
+                    onExamClick = { showExamDialog = true },
+                    onGoalClick = { showGoalDialog = true },
+                    onStudyClick = { showStudyDialog = true },
+                    onPhoneClick = { StudentLauncherHelper.openDialer(context) },
+                    onCameraClick = { StudentLauncherHelper.openCamera(context) },
+                    onOpenDrawer = { onSetDrawerOpen(true) },
+                    onOpenSettings = { showLauncherSettings = true },
+                    onAppClick = { item ->
+                        if (item.isBlocked) {
+                            StudentLauncherHelper.openFocusLockApp(context)
+                        } else {
+                            StudentLauncherHelper.launchApp(context, item.packageName)
+                        }
+                    },
+                    onAppLongClick = { selectedApp = it }
+                )
                 isIosStyle && isDrawer -> IosAppLibraryContent(
                     state = state,
                     palette = iosPalette,
@@ -239,7 +252,29 @@ fun StudentLauncherScreen(
                     },
                     onAppLongClick = { selectedApp = it }
                 )
-                !isIosStyle && isDrawer -> MinimalDrawerContent(
+                !isDrawer -> MinimalHomeContent(
+                    state = state,
+                    timeText = timeText,
+                    dateText = dateText,
+                    examCountdownText = examCountdownText,
+                    pomodoroCountdownText = pomodoroCountdownText,
+                    onClockClick = { StudentLauncherHelper.openClock(context) },
+                    onGoalClick = { showGoalDialog = true },
+                    onFocusBadgeClick = { StudentLauncherHelper.openFocusLockApp(context) },
+                    onStudyClick = { showStudyDialog = true },
+                    onPhoneClick = { StudentLauncherHelper.openDialer(context) },
+                    onCameraClick = { StudentLauncherHelper.openCamera(context) },
+                    onOpenDrawer = { onSetDrawerOpen(true) },
+                    onAppClick = { item ->
+                        if (item.isBlocked) {
+                            StudentLauncherHelper.openFocusLockApp(context)
+                        } else {
+                            StudentLauncherHelper.launchApp(context, item.packageName)
+                        }
+                    },
+                    onAppLongClick = { selectedApp = it }
+                )
+                else -> MinimalDrawerContent(
                     state = state,
                     onQueryChange = viewModel::updateSearch,
                     onClose = {
@@ -260,102 +295,6 @@ fun StudentLauncherScreen(
                     },
                     onAppLongClick = { selectedApp = it }
                 )
-                else -> HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    if (page == 0) {
-                        StudyDashboardPage(
-                            state = state,
-                            isIosStyle = isIosStyle,
-                            palette = iosPalette,
-                            dateText = dateText,
-                            examDaysLeft = examDaysLeft,
-                            nowTickMs = nowTick,
-                            pomodoroCountdownText = pomodoroCountdownText,
-                            onGoHome = { scope.launch { pagerState.animateScrollToPage(1) } },
-                            onOpenSettings = { showLauncherSettings = true },
-                            onOpenStudyDialog = { showStudyDialog = true },
-                            onOpenGoalDialog = { showGoalDialog = true },
-                            onOpenExamDialog = { showExamDialog = true },
-                            onToggleZeroInternet = { enabled ->
-                                if (enabled) {
-                                    onRequestVpnPermission { viewModel.setZeroInternetEnabled(true) }
-                                } else {
-                                    viewModel.setZeroInternetEnabled(false)
-                                }
-                            },
-                            onSelectDailyAllowanceMin = viewModel::setOfflineDailyAllowanceMinutes,
-                            onStartDownloadWindow = { mins -> viewModel.startOfflineDownloadWindow(mins) },
-                            onStopDownloadWindow = viewModel::stopOfflineDownloadWindow,
-                            onStartMockTest = { label, durationMin, forceOffline, strictDnd, allowCalc ->
-                                val launch = {
-                                    viewModel.startMockTest(label, durationMin, forceOffline, strictDnd, allowCalc)
-                                }
-                                if (forceOffline) {
-                                    onRequestVpnPermission(launch)
-                                } else {
-                                    launch()
-                                }
-                            },
-                            onOpenMainDashboard = { StudentLauncherHelper.openFocusLockApp(context) }
-                        )
-                    } else if (isIosStyle) {
-                        IosHomeContent(
-                            state = state,
-                            palette = iosPalette,
-                            timeText = timeText,
-                            dateText = dateText,
-                            examDaysLeft = examDaysLeft,
-                            pomodoroCountdownText = pomodoroCountdownText,
-                            onClockClick = { StudentLauncherHelper.openClock(context) },
-                            onIslandClick = {
-                                if (state.pomodoroState.phase != PomodoroPhase.IDLE) showStudyDialog = true
-                                else StudentLauncherHelper.openFocusLockApp(context)
-                            },
-                            onExamClick = { showExamDialog = true },
-                            onGoalClick = { showGoalDialog = true },
-                            onStudyClick = { showStudyDialog = true },
-                            onPhoneClick = { StudentLauncherHelper.openDialer(context) },
-                            onCameraClick = { StudentLauncherHelper.openCamera(context) },
-                            onOpenDrawer = { onSetDrawerOpen(true) },
-                            onOpenStudyDashboard = { scope.launch { pagerState.animateScrollToPage(0) } },
-                            onOpenSettings = { showLauncherSettings = true },
-                            onAppClick = { item ->
-                                if (item.isBlocked) {
-                                    StudentLauncherHelper.openFocusLockApp(context)
-                                } else {
-                                    StudentLauncherHelper.launchApp(context, item.packageName)
-                                }
-                            },
-                            onAppLongClick = { selectedApp = it }
-                        )
-                    } else {
-                        MinimalHomeContent(
-                            state = state,
-                            timeText = timeText,
-                            dateText = dateText,
-                            examCountdownText = examCountdownText,
-                            pomodoroCountdownText = pomodoroCountdownText,
-                            onClockClick = { StudentLauncherHelper.openClock(context) },
-                            onGoalClick = { showGoalDialog = true },
-                            onFocusBadgeClick = { StudentLauncherHelper.openFocusLockApp(context) },
-                            onOpenStudyDashboard = { scope.launch { pagerState.animateScrollToPage(0) } },
-                            onStudyClick = { showStudyDialog = true },
-                            onPhoneClick = { StudentLauncherHelper.openDialer(context) },
-                            onCameraClick = { StudentLauncherHelper.openCamera(context) },
-                            onOpenDrawer = { onSetDrawerOpen(true) },
-                            onAppClick = { item ->
-                                if (item.isBlocked) {
-                                    StudentLauncherHelper.openFocusLockApp(context)
-                                } else {
-                                    StudentLauncherHelper.launchApp(context, item.packageName)
-                                }
-                            },
-                            onAppLongClick = { selectedApp = it }
-                        )
-                    }
-                }
             }
         }
     }
@@ -684,6 +623,17 @@ fun StudentLauncherScreen(
                         )
                     }
                     Hairline()
+                    DialogActionRow(
+                        text = if (state.offlineState.zeroInternetEnabled) "Zero-Internet & Downloads (ON)" else "Zero-Internet & Downloads",
+                        accent = state.offlineState.zeroInternetEnabled
+                    ) {
+                        showLauncherSettings = false
+                        showOfflineDialog = true
+                    }
+                    DialogActionRow(text = "Mock Test / Exam Hall Mode", accent = true) {
+                        showLauncherSettings = false
+                        showMockTestDialog = true
+                    }
                     DialogActionRow(text = "Refresh 25m location now", accent = true) {
                         viewModel.refreshLocationNow()
                         showLauncherSettings = false
@@ -716,6 +666,155 @@ fun StudentLauncherScreen(
             }
         )
     }
+
+    // Compact Zero-Internet / Offline Download Allowance dialog
+    if (showOfflineDialog) {
+        val todayKey = remember(nowTick) { OfflineDownloadPolicy.dayKey(nowTick) }
+        val allowanceActive = OfflineDownloadPolicy.isAllowanceWindowActive(state.offlineState, nowTick)
+        val windowLeftSec = OfflineDownloadPolicy.allowanceWindowRemainingSeconds(state.offlineState, nowTick)
+        val dailyLeftSec = OfflineDownloadPolicy.remainingDailyAllowanceSeconds(state.offlineState, todayKey, nowTick)
+        AlertDialog(
+            onDismissRequest = { showOfflineDialog = false },
+            containerColor = P.surfaceElevated,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text("Zero-Internet Mode", style = MaterialTheme.typography.headlineSmall, color = P.ink)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Block all internet", style = MaterialTheme.typography.titleSmall, color = P.ink)
+                            Text(
+                                text = when {
+                                    allowanceActive -> "Download window: ${OfflineDownloadPolicy.formatMinutesSeconds(windowLeftSec)} left"
+                                    state.offlineBlockingNow -> "Offline active · Calls & SMS work"
+                                    else -> "${OfflineDownloadPolicy.formatMinutesRounded(dailyLeftSec)} / ${state.offlineState.dailyAllowanceMinutes}m download left today"
+                                },
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = P.muted
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FocusToggle(
+                            checked = state.offlineState.zeroInternetEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    onRequestVpnPermission { viewModel.setZeroInternetEnabled(true) }
+                                } else {
+                                    viewModel.setZeroInternetEnabled(false)
+                                }
+                            }
+                        )
+                    }
+                    Eyebrow("Daily download cap")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OfflineDownloadPolicy.DAILY_ALLOWANCE_OPTIONS.forEach { mins ->
+                            FocusChip(
+                                text = "${mins}m",
+                                selected = state.offlineState.dailyAllowanceMinutes == mins,
+                                onClick = { viewModel.setOfflineDailyAllowanceMinutes(mins) }
+                            )
+                        }
+                    }
+                    if (allowanceActive) {
+                        DialogActionRow(text = "Cut off internet now", accent = true) {
+                            viewModel.stopOfflineDownloadWindow()
+                        }
+                    } else if (dailyLeftSec >= 30) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FocusChip(
+                                text = "10m Download",
+                                selected = false,
+                                onClick = { viewModel.startOfflineDownloadWindow(10) }
+                            )
+                            FocusChip(
+                                text = "20m Download",
+                                selected = false,
+                                onClick = { viewModel.startOfflineDownloadWindow(20) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOfflineDialog = false }) {
+                    Text("Done", color = P.ink, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    // Compact Mock Test / Exam Hall launcher dialog
+    if (showMockTestDialog) {
+        var selectedPresetId by remember { mutableStateOf(MockTestEngine.PRESETS.first().id) }
+        var forceOffline by remember { mutableStateOf(true) }
+        var strictDnd by remember { mutableStateOf(true) }
+        var allowCalc by remember { mutableStateOf(false) }
+        val preset = MockTestEngine.PRESETS.firstOrNull { it.id == selectedPresetId }
+            ?: MockTestEngine.PRESETS.first()
+        AlertDialog(
+            onDismissRequest = { showMockTestDialog = false },
+            containerColor = P.surfaceElevated,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text("Exam Hall Mode", style = MaterialTheme.typography.headlineSmall, color = P.ink)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Eyebrow("Paper preset")
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MockTestEngine.PRESETS.forEach { p ->
+                            FocusChip(
+                                text = "${p.label} · ${p.subtitle}",
+                                selected = selectedPresetId == p.id,
+                                onClick = { selectedPresetId = p.id }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FocusChip(
+                            text = if (forceOffline) "Offline: ON" else "Offline: OFF",
+                            selected = forceOffline,
+                            onClick = { forceOffline = !forceOffline }
+                        )
+                        FocusChip(
+                            text = if (strictDnd) "DND: ON" else "DND: OFF",
+                            selected = strictDnd,
+                            onClick = { strictDnd = !strictDnd }
+                        )
+                        FocusChip(
+                            text = if (allowCalc) "Calc: ON" else "Calc: OFF",
+                            selected = allowCalc,
+                            onClick = { allowCalc = !allowCalc }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showMockTestDialog = false
+                    val start = {
+                        viewModel.startMockTest(preset.label, preset.durationMinutes, forceOffline, strictDnd, allowCalc)
+                    }
+                    if (forceOffline) onRequestVpnPermission(start) else start()
+                }) {
+                    Text("Enter Exam Hall", color = P.accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMockTestDialog = false }) {
+                    Text("Cancel", color = P.muted)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -729,7 +828,6 @@ private fun MinimalHomeContent(
     onClockClick: () -> Unit,
     onGoalClick: () -> Unit,
     onFocusBadgeClick: () -> Unit,
-    onOpenStudyDashboard: () -> Unit = {},
     onStudyClick: () -> Unit,
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
@@ -765,7 +863,7 @@ private fun MinimalHomeContent(
             .padding(horizontal = 28.dp)
             .padding(top = 18.dp, bottom = 22.dp)
     ) {
-        // Top whisper bar: live context + Study Dashboard swipe hint
+        // Top whisper bar: live context + streak / dashboard trigger
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -791,25 +889,14 @@ private fun MinimalHomeContent(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                text = "← Study",
+                text = if (state.streakDays > 0) "${state.streakDays}d streak" else "Dashboard",
                 style = MaterialTheme.typography.labelMedium.tabular(),
                 color = P.muted,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenStudyDashboard)
+                    .clickable(onClick = onFocusBadgeClick)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
             )
-            if (state.streakDays > 0) {
-                Text(
-                    text = "· ${state.streakDays}d",
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    color = P.muted,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onFocusBadgeClick)
-                        .padding(end = 4.dp, top = 4.dp, bottom = 4.dp)
-                )
-            }
         }
 
         Spacer(Modifier.height(34.dp))

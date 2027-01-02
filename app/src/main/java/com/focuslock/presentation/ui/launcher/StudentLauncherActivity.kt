@@ -15,7 +15,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -37,7 +36,6 @@ class StudentLauncherActivity : ComponentActivity() {
 
     private val viewModel: StudentLauncherViewModel by viewModels()
     private var drawerOpen by mutableStateOf(false)
-    private var homeResetSignal by mutableIntStateOf(0)
     private var pendingVpnAction: (() -> Unit)? = null
 
     private val defaultLauncherResult = registerForActivityResult(
@@ -88,7 +86,6 @@ class StudentLauncherActivity : ComponentActivity() {
                 StudentLauncherScreen(
                     viewModel = viewModel,
                     drawerOpen = drawerOpen,
-                    homeResetSignal = homeResetSignal,
                     onSetDrawerOpen = { drawerOpen = it },
                     onRequestDefaultLauncher = { requestDefaultLauncher() },
                     onRequestVpnPermission = { onGranted -> ensureVpnPermission(onGranted) },
@@ -132,7 +129,6 @@ class StudentLauncherActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Pressing the hardware/gesture Home button always collapses back to the calm Home screen.
         drawerOpen = false
-        homeResetSignal += 1
         viewModel.clearSearch()
         viewModel.onMinuteTick()
         viewModel.refreshApps()
