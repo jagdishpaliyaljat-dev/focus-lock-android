@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
@@ -83,6 +84,7 @@ fun IosHomeContent(
     onExamClick: () -> Unit,
     onGoalClick: () -> Unit,
     onStudyClick: () -> Unit,
+    onZenModeClick: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
@@ -297,7 +299,69 @@ fun IosHomeContent(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // 3b. One-Tap Zen Mode (2h complete block, no bypass, only calls)
+            IosGlassCard(
+                palette = palette,
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                contentPadding = 14.dp,
+                onClick = onZenModeClick
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accentSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Zen Mode · 2h",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = palette.ink
+                        )
+                        Text(
+                            text = "Complete block · No bypass · Calls only",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = palette.accent
+                    ) {
+                        Text(
+                            text = "START",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.7.sp
+                            ),
+                            color = if (palette.isDark) Color(0xFF061510) else Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
 
             // 4. Dynamic 4-Column iOS Squircle App Grid (blocked apps vanish automatically & return on unlock)
             if (state.allowlistActive) {

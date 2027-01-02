@@ -140,6 +140,15 @@ class BlockingAccessibilityService : AccessibilityService() {
             }
         }
 
+        val zenModeActive = blockingStateStore.isZenModeActiveNow()
+
+        // 0b. Zen Mode (2h no-bypass): only calls remain available — bounce Settings, OEM Security,
+        //     and Package Installer immediately with no exceptions.
+        if (zenModeActive && (isInstaller || isSettings || isOemSecurity)) {
+            bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Zen Mode · Only calls available")
+            return
+        }
+
         // 1. Uninstall protection: block ONLY Focus Lock's own uninstall/remove dialog in Package
         //    Installer, and only Focus Lock's own protected Settings/Device Care sub-pages so
         //    other apps can be installed/uninstalled and general Settings/Accessibility work normally.

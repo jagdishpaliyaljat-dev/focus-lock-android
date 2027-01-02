@@ -78,6 +78,7 @@ fun ExamHallOverlay(
     val warn = Color(0xFFE8A44A)
     val danger = Color(0xFFF07A65)
 
+    val isZenMode = state.noBypass
     val remainingSec = MockTestEngine.remainingSeconds(state, nowTickMs)
     val progress = MockTestEngine.progressFraction(state, nowTickMs)
     val countdownText = MockTestEngine.formatCountdownHms(remainingSec)
@@ -128,7 +129,7 @@ fun ExamHallOverlay(
                 border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f))
             ) {
                 Text(
-                    text = "EXAM HALL MODE · ACTIVE",
+                    text = if (isZenMode) "ZEN MODE · NO BYPASS" else "EXAM HALL MODE · ACTIVE",
                     style = MaterialTheme.typography.labelSmall.copy(
                         letterSpacing = 1.1.sp,
                         fontWeight = FontWeight.SemiBold
@@ -141,14 +142,18 @@ fun ExamHallOverlay(
             Spacer(Modifier.height(18.dp))
 
             Text(
-                text = state.examLabel,
+                text = if (isZenMode) "Zen Mode" else state.examLabel,
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = ink,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "${StudentLauncherHelper.formatStudyTotal(state.durationMinutes)} paper · $elapsedMins min elapsed",
+                text = if (isZenMode) {
+                    "Complete block · Only calls available · $elapsedMins min elapsed"
+                } else {
+                    "${StudentLauncherHelper.formatStudyTotal(state.durationMinutes)} paper · $elapsedMins min elapsed"
+                },
                 style = MaterialTheme.typography.bodySmall.tabular(),
                 color = muted
             )
@@ -239,7 +244,11 @@ fun ExamHallOverlay(
             if (showBackNotice) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Stay seated — use Submit Paper below if you must finish early.",
+                    text = if (isZenMode) {
+                        "Zen Mode cannot be bypassed. Only phone calls are available."
+                    } else {
+                        "Stay seated — use Submit Paper below if you must finish early."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = warn,
                     textAlign = TextAlign.Center
@@ -273,13 +282,13 @@ fun ExamHallOverlay(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Emergency",
+                            text = if (isZenMode) "Phone Calls" else "Emergency",
                             style = MaterialTheme.typography.labelLarge,
                             color = ink
                         )
                     }
                 }
-                if (state.allowCalculator) {
+                if (!isZenMode && state.allowCalculator) {
                     Surface(
                         onClick = onOpenCalculator,
                         shape = RoundedCornerShape(16.dp),
@@ -311,23 +320,32 @@ fun ExamHallOverlay(
 
             Spacer(Modifier.height(12.dp))
 
-            // Deliberate exit trigger
-            TextButton(
-                onClick = {
-                    onExitAttempt()
-                    showExitDialog = true
-                }
-            ) {
+            if (isZenMode) {
                 Text(
-                    text = "Submit & Leave Exam Hall",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = danger.copy(alpha = 0.85f)
+                    text = "Locked until timer ends · No bypass",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = muted,
+                    modifier = Modifier.padding(vertical = 12.dp)
                 )
+            } else {
+                // Deliberate exit trigger (Exam Hall only — never shown in Zen Mode)
+                TextButton(
+                    onClick = {
+                        onExitAttempt()
+                        showExitDialog = true
+                    }
+                ) {
+                    Text(
+                        text = "Submit & Leave Exam Hall",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = danger.copy(alpha = 0.85f)
+                    )
+                }
             }
         }
     }
 
-    if (showExitDialog) {
+    if (!isZenMode && showExitDialog) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
             containerColor = Color(0xFF171C24),

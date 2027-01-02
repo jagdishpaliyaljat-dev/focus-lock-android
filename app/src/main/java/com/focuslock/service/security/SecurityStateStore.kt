@@ -168,6 +168,7 @@ private data class StoredMockTestState(
     val forceOffline: Boolean = true,
     val strictDnd: Boolean = true,
     val allowCalculator: Boolean = false,
+    val noBypass: Boolean = false,
     val exitAttempts: Int = 0
 ) {
     fun toDomain(): MockTestState = MockTestState(
@@ -182,6 +183,7 @@ private data class StoredMockTestState(
         forceOffline = forceOffline,
         strictDnd = strictDnd,
         allowCalculator = allowCalculator,
+        noBypass = noBypass,
         exitAttempts = exitAttempts.coerceAtLeast(0)
     )
 
@@ -195,6 +197,7 @@ private data class StoredMockTestState(
             forceOffline = state.forceOffline,
             strictDnd = state.strictDnd,
             allowCalculator = state.allowCalculator,
+            noBypass = state.noBypass,
             exitAttempts = state.exitAttempts
         )
     }
@@ -254,6 +257,9 @@ data class FocusModePrefs(
 
     fun isMockTestActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
         MockTestEngine.isRunning(mockTestState, nowEpochMs)
+
+    fun isZenModeActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        isMockTestActive(nowEpochMs) && mockTestState.noBypass
 
     fun isZeroInternetBlockingNow(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
         OfflineDownloadPolicy.shouldBlockAllInternet(
@@ -619,6 +625,7 @@ class SecurityStateStore @Inject constructor(
         forceOffline: Boolean = true,
         strictDnd: Boolean = true,
         allowCalculator: Boolean = false,
+        noBypass: Boolean = false,
         nowEpochMs: Long = System.currentTimeMillis()
     ): MockTestState {
         val started = MockTestEngine.startMock(
@@ -627,6 +634,7 @@ class SecurityStateStore @Inject constructor(
             forceOffline = forceOffline,
             strictDnd = strictDnd,
             allowCalculator = allowCalculator,
+            noBypass = noBypass,
             nowEpochMs = nowEpochMs
         )
         context.securityDataStore.edit { prefs ->
@@ -634,6 +642,17 @@ class SecurityStateStore @Inject constructor(
         }
         return started
     }
+
+    suspend fun startZenMode2h(nowEpochMs: Long = System.currentTimeMillis()): MockTestState =
+        startMockTest(
+            examLabel = MockTestEngine.ZEN_MODE_LABEL,
+            durationMinutes = MockTestEngine.ZEN_MODE_DURATION_MIN,
+            forceOffline = true,
+            strictDnd = true,
+            allowCalculator = false,
+            noBypass = true,
+            nowEpochMs = nowEpochMs
+        )
 
     suspend fun recordMockExitAttempt() {
         context.securityDataStore.edit { prefs ->
@@ -648,9 +667,17 @@ class SecurityStateStore @Inject constructor(
     suspend fun finishMockTest(recordMinutes: Boolean = true, nowEpochMs: Long = System.currentTimeMillis()): Int {
         var recordedMinutes = 0
         var examLabel = "Mock Test"
+        var wasNoBypass = false
+        var blockedEarlyExit = false
         context.securityDataStore.edit { prefs ->
             val current = decodeMockTestState(prefs[KEY_MOCK_TEST_STATE_JSON])
+            // Strict Zen Mode refuses early finish until the full 2 hours expire.
+            if (current.noBypass && MockTestEngine.isRunning(current, nowEpochMs)) {
+                blockedEarlyExit = true
+                return@edit
+            }
             examLabel = current.examLabel
+            wasNoBypass = current.noBypass
             if (recordMinutes && current.active) {
                 recordedMinutes = MockTestEngine.elapsedMinutes(current, nowEpochMs)
             }
@@ -661,12 +688,15 @@ class SecurityStateStore @Inject constructor(
                 forceOffline = current.forceOffline,
                 strictDnd = current.strictDnd,
                 allowCalculator = current.allowCalculator,
+                noBypass = current.noBypass,
                 exitAttempts = current.exitAttempts
             )
             prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(cleared))
         }
+        if (blockedEarlyExit) return -1
         if (recordMinutes && recordedMinutes >= 1) {
-            recordStudySession("Mock Test · $examLabel", recordedMinutes, nowEpochMs)
+            val sessionName = if (wasNoBypass) MockTestEngine.ZEN_MODE_LABEL else "Mock Test · $examLabel"
+            recordStudySession(sessionName, recordedMinutes, nowEpochMs)
         }
         return recordedMinutes
     }
@@ -675,9 +705,11 @@ class SecurityStateStore @Inject constructor(
         var completed = false
         var mins: Int? = null
         var examLabel = "Mock Test"
+        var wasNoBypass = false
         context.securityDataStore.edit { prefs ->
             val current = decodeMockTestState(prefs[KEY_MOCK_TEST_STATE_JSON])
             examLabel = current.examLabel
+            wasNoBypass = current.noBypass
             val (next, doneMins) = MockTestEngine.completeIfDue(current, nowEpochMs)
             if (next != current) {
                 prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(next))
@@ -687,7 +719,8 @@ class SecurityStateStore @Inject constructor(
         }
         val doneMins = mins
         if (completed && doneMins != null && doneMins >= 1) {
-            recordStudySession("Mock Test · $examLabel", doneMins, nowEpochMs)
+            val sessionName = if (wasNoBypass) MockTestEngine.ZEN_MODE_LABEL else "Mock Test · $examLabel"
+            recordStudySession(sessionName, doneMins, nowEpochMs)
         }
         return completed to mins
     }

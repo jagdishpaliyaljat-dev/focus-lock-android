@@ -10,7 +10,7 @@ data class MockTestPreset(
     val subtitle: String
 )
 
-/** Persistent state for an active timed Mock Test / Exam Hall session. */
+/** Persistent state for an active timed Mock Test / Exam Hall or no-bypass Zen Mode session. */
 data class MockTestState(
     val active: Boolean = false,
     val examLabel: String = "JEE Main",
@@ -20,17 +20,20 @@ data class MockTestState(
     val forceOffline: Boolean = true,
     val strictDnd: Boolean = true,
     val allowCalculator: Boolean = false,
+    val noBypass: Boolean = false,
     val exitAttempts: Int = 0
 )
 
 /**
- * Pure JVM state machine for Mock Test / Exam Hall Mode.
+ * Pure JVM state machine for Mock Test / Exam Hall Mode and strict no-bypass Zen Mode.
  * Locks down all non-essential apps, enforces optional Zero-Internet (ignoring download
  * allowances), and tracks elapsed time and early-exit attempts for honest self-review.
  */
 object MockTestEngine {
     const val MIN_DURATION_MIN = 15
     const val MAX_DURATION_MIN = 240
+    const val ZEN_MODE_DURATION_MIN = 120
+    const val ZEN_MODE_LABEL = "Zen Mode"
     private const val CLOCK_SHIFT_GUARD_MS = 60_000L
 
     val PRESETS: List<MockTestPreset> = listOf(
@@ -40,12 +43,24 @@ object MockTestEngine {
         MockTestPreset("quick", "Quick Mock", 60, "1h")
     )
 
+    fun startZenMode2h(nowEpochMs: Long = System.currentTimeMillis()): MockTestState =
+        startMock(
+            examLabel = ZEN_MODE_LABEL,
+            durationMinutes = ZEN_MODE_DURATION_MIN,
+            forceOffline = true,
+            strictDnd = true,
+            allowCalculator = false,
+            noBypass = true,
+            nowEpochMs = nowEpochMs
+        )
+
     fun startMock(
         examLabel: String,
         durationMinutes: Int,
         forceOffline: Boolean = true,
         strictDnd: Boolean = true,
         allowCalculator: Boolean = false,
+        noBypass: Boolean = false,
         nowEpochMs: Long = System.currentTimeMillis()
     ): MockTestState {
         val safeDuration = durationMinutes.coerceIn(MIN_DURATION_MIN, MAX_DURATION_MIN)
@@ -58,7 +73,8 @@ object MockTestEngine {
             endsAtEpochMs = nowEpochMs + safeDuration * 60_000L,
             forceOffline = forceOffline,
             strictDnd = strictDnd,
-            allowCalculator = allowCalculator,
+            allowCalculator = if (noBypass) false else allowCalculator,
+            noBypass = noBypass,
             exitAttempts = 0
         )
     }
@@ -124,6 +140,7 @@ object MockTestEngine {
             forceOffline = state.forceOffline,
             strictDnd = state.strictDnd,
             allowCalculator = state.allowCalculator,
+            noBypass = state.noBypass,
             exitAttempts = state.exitAttempts
         ) to mins
     }

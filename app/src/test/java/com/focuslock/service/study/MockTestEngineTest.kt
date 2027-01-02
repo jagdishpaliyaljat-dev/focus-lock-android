@@ -62,4 +62,23 @@ class MockTestEngineTest {
         assertEquals(MockTestEngine.MIN_DURATION_MIN, tooShort.durationMinutes)
         assertEquals(MockTestEngine.MAX_DURATION_MIN, tooLong.durationMinutes)
     }
+
+    @Test
+    fun zenModeEnforces2HoursNoBypassOfflineDndAndNoCalculator() {
+        val now = 1_700_000_000_000L
+        val zen = MockTestEngine.startZenMode2h(nowEpochMs = now)
+        assertTrue(zen.active)
+        assertTrue(zen.noBypass)
+        assertTrue(zen.forceOffline)
+        assertTrue(zen.strictDnd)
+        assertFalse(zen.allowCalculator)
+        assertEquals(120, zen.durationMinutes)
+        assertEquals("Zen Mode", zen.examLabel)
+        assertTrue(MockTestEngine.isRunning(zen, now))
+
+        val (done, logged) = MockTestEngine.completeIfDue(zen, now + 120 * 60_000L + 1_000L)
+        assertFalse(done.active)
+        assertTrue(done.noBypass)
+        assertEquals(120, logged)
+    }
 }

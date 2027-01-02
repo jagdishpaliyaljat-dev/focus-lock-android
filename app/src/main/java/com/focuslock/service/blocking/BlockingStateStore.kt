@@ -274,6 +274,9 @@ class BlockingStateStore @Inject constructor(
 
     fun isBlocked(packageName: String): Boolean {
         if (mockTestActiveNow) {
+            if (_focusModePrefs.mockTestState.noBypass) {
+                return !isCallOnlyAllowedPackage(packageName)
+            }
             if (isEssentialPackage(packageName)) return false
             if (_focusModePrefs.mockTestState.allowCalculator && isCalculatorPackage(packageName)) return false
             return true
@@ -291,6 +294,9 @@ class BlockingStateStore @Inject constructor(
 
     fun reasonFor(packageName: String): String? {
         if (mockTestActiveNow) {
+            if (_focusModePrefs.mockTestState.noBypass) {
+                return if (isCallOnlyAllowedPackage(packageName)) null else "Zen Mode · Only calls available"
+            }
             if (isEssentialPackage(packageName)) return null
             if (_focusModePrefs.mockTestState.allowCalculator && isCalculatorPackage(packageName)) return null
             return "Exam Hall · ${_focusModePrefs.mockTestState.examLabel}"
@@ -305,6 +311,10 @@ class BlockingStateStore @Inject constructor(
         }
         return null
     }
+
+    fun isZenModeActiveNow(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        mockTestActiveNow && _focusModePrefs.mockTestState.noBypass &&
+            _focusModePrefs.isMockTestActive(nowEpochMs)
 
     fun isProtectionActive(): Boolean = _activeRuleCount.value > 0
 
@@ -393,6 +403,15 @@ class BlockingStateStore @Inject constructor(
                 packageName.startsWith("com.android.inputmethod", ignoreCase = true) ||
                 packageName.contains(".dialer", ignoreCase = true) ||
                 packageName.contains("incallui", ignoreCase = true)
+        }
+
+        /**
+         * Strict call-only allowlist used during 2h no-bypass Zen Mode.
+         * Explicitly blocks Settings, OEM Security, browsers, calculators, and all other apps.
+         */
+        fun isCallOnlyAllowedPackage(packageName: String): Boolean {
+            if (packageName == "com.android.settings" || packageName.endsWith(".settings")) return false
+            return isEssentialPackage(packageName)
         }
 
         fun isCalculatorPackage(packageName: String): Boolean {
@@ -484,6 +503,9 @@ class BlockingStateStore @Inject constructor(
                 val compact = com.focuslock.service.study.MockTestEngine.formatCompactRemaining(
                     com.focuslock.service.study.MockTestEngine.remainingSeconds(mockTestState, nowEpochMs)
                 )
+                if (mockTestState.noBypass) {
+                    return "ZEN MODE · $compact" to "Complete block · Only calls available"
+                }
                 val hint = if (mockTestState.forceOffline) "Zero-Internet active · Stay in Exam Hall" else "Stay in Exam Hall until timer ends"
                 return "EXAM HALL · $compact" to hint
             }

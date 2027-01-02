@@ -106,6 +106,7 @@ fun StudentLauncherScreen(
     var showExamDialog by remember { mutableStateOf(false) }
     var showOfflineDialog by remember { mutableStateOf(false) }
     var showMockTestDialog by remember { mutableStateOf(false) }
+    var showZenConfirmDialog by remember { mutableStateOf(false) }
 
     val isIosStyle = StudentLauncherHelper.normalizeLauncherStyle(state.prefs.launcherStyle) ==
         StudentLauncherHelper.STYLE_IOS
@@ -157,7 +158,7 @@ fun StudentLauncherScreen(
         else StudentLauncherHelper.formatPomodoroCountdown(state.pomodoroState.remainingSeconds(nowTick))
     }
 
-    // Full-screen Exam Hall Mode takes total priority over Home/Drawer.
+    // Full-screen Exam Hall Mode / Zen Mode takes total priority over Home/Drawer.
     if (state.mockTestActive) {
         ExamHallOverlay(
             state = state.mockTestState,
@@ -217,6 +218,7 @@ fun StudentLauncherScreen(
                     onExamClick = { showExamDialog = true },
                     onGoalClick = { showGoalDialog = true },
                     onStudyClick = { showStudyDialog = true },
+                    onZenModeClick = { showZenConfirmDialog = true },
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
                     onOpenDrawer = { onSetDrawerOpen(true) },
@@ -262,6 +264,7 @@ fun StudentLauncherScreen(
                     onGoalClick = { showGoalDialog = true },
                     onFocusBadgeClick = { StudentLauncherHelper.openFocusLockApp(context) },
                     onStudyClick = { showStudyDialog = true },
+                    onZenModeClick = { showZenConfirmDialog = true },
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
                     onOpenDrawer = { onSetDrawerOpen(true) },
@@ -815,6 +818,52 @@ fun StudentLauncherScreen(
             }
         )
     }
+
+    // Strict 2-hour Zen Mode confirmation dialog (3s countdown prevents accidental activation)
+    if (showZenConfirmDialog) {
+        var confirmCooldown by remember { mutableStateOf(3) }
+        LaunchedEffect(Unit) {
+            while (confirmCooldown > 0) {
+                delay(1_000L)
+                confirmCooldown -= 1
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showZenConfirmDialog = false },
+            containerColor = P.surfaceElevated,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text("Start 2-Hour Zen Mode?", style = MaterialTheme.typography.headlineSmall, color = P.ink)
+            },
+            text = {
+                Text(
+                    text = "All apps, Settings, and Internet will be completely blocked for 2 hours with NO bypass. Only phone calls remain available until the timer ends.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = P.muted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = confirmCooldown == 0,
+                    onClick = {
+                        showZenConfirmDialog = false
+                        onRequestVpnPermission { viewModel.startZenMode2h() }
+                    }
+                ) {
+                    Text(
+                        text = if (confirmCooldown > 0) "Start 2h (${confirmCooldown}s)" else "Lock Phone (2h)",
+                        color = if (confirmCooldown > 0) P.muted else P.danger,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showZenConfirmDialog = false }) {
+                    Text("Cancel", color = P.muted)
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -829,6 +878,7 @@ private fun MinimalHomeContent(
     onGoalClick: () -> Unit,
     onFocusBadgeClick: () -> Unit,
     onStudyClick: () -> Unit,
+    onZenModeClick: () -> Unit = {},
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
@@ -948,6 +998,15 @@ private fun MinimalHomeContent(
                 )
             }
         }
+
+        Spacer(Modifier.height(18.dp))
+
+        // One-tap 2h Zen Mode button (complete block, no bypass, calls only)
+        FocusChip(
+            text = "Zen Mode · 2h (Calls only)",
+            selected = true,
+            onClick = onZenModeClick
+        )
 
         Spacer(Modifier.weight(1f))
 

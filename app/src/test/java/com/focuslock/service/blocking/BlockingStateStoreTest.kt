@@ -232,6 +232,36 @@ class BlockingStateStoreTest {
         assertEquals("OFFLINE MODE", offlineLabel)
     }
 
+    @Test
+    fun zenModeAllowsOnlyCallsAndBlocksSettings() {
+        assertTrue(BlockingStateStore.isCallOnlyAllowedPackage("com.google.android.dialer"))
+        assertTrue(BlockingStateStore.isCallOnlyAllowedPackage("com.android.incallui"))
+        assertTrue(BlockingStateStore.isCallOnlyAllowedPackage("com.android.emergency"))
+        assertTrue(BlockingStateStore.isCallOnlyAllowedPackage("com.focuslock.debug"))
+        assertFalse(BlockingStateStore.isCallOnlyAllowedPackage("com.android.settings"))
+        assertFalse(BlockingStateStore.isCallOnlyAllowedPackage("com.samsung.android.settings"))
+        assertFalse(BlockingStateStore.isCallOnlyAllowedPackage("com.google.android.calculator"))
+
+        val now = 1_700_000_000_000L
+        val zen = com.focuslock.service.study.MockTestEngine.startZenMode2h(nowEpochMs = now)
+        val (label, hint) = BlockingStateStore.computeStatusAndHint(
+            activeRules = emptyList(),
+            allowlistActive = false,
+            bedtimeActive = false,
+            bedtimeEndMinute = 390,
+            pomodoroBreakActive = true,
+            pomodoroState = com.focuslock.service.study.PomodoroState(),
+            quickFocusRemainingMin = 0,
+            quickFocusActive = false,
+            examLockActive = false,
+            mockTestState = zen,
+            offlineBlockingNow = true,
+            nowEpochMs = now
+        )
+        assertEquals("ZEN MODE · 2H", label)
+        assertTrue(hint!!.contains("Only calls"))
+    }
+
     private fun rule(
         name: String,
         packages: List<String>,

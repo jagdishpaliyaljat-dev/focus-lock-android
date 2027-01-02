@@ -521,6 +521,16 @@ class StudentLauncherViewModel @Inject constructor(
         }
     }
 
+    fun startZenMode2h() {
+        viewModelScope.launch {
+            mockCompletionSummary.value = null
+            securityStateStore.startZenMode2h()
+            DndHelper.setStudyDndActive(context, true)
+            blockingStateStore.refresh()
+            FilteringVpnService.refreshMode(context, true)
+        }
+    }
+
     fun recordMockExitAttempt() {
         viewModelScope.launch {
             securityStateStore.recordMockExitAttempt()
@@ -531,6 +541,8 @@ class StudentLauncherViewModel @Inject constructor(
         viewModelScope.launch {
             val prev = blockingStateStore.focusModePrefs.mockTestState
             val mins = securityStateStore.finishMockTest(recordMinutes = recordMinutes)
+            // Strict 2h Zen Mode returns -1 and cannot be exited early.
+            if (mins < 0) return@launch
             if (prev.strictDnd) {
                 DndHelper.setStudyDndActive(context, false)
             }
@@ -562,6 +574,9 @@ class StudentLauncherViewModel @Inject constructor(
         mockTestActive: Boolean = false
     ): Boolean {
         if (mockTestActive) {
+            if (focusPrefs.mockTestState.noBypass) {
+                return !BlockingStateStore.isCallOnlyAllowedPackage(packageName)
+            }
             if (BlockingStateStore.isEssentialPackage(packageName)) return false
             if (focusPrefs.mockTestState.allowCalculator && BlockingStateStore.isCalculatorPackage(packageName)) {
                 return false
