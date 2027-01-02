@@ -101,7 +101,7 @@ fun HomeScreen(
     }
     var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(state.tapTimerState.phase, state.tapTimerState.activeStartedAtEpochMs) {
+    LaunchedEffect(state.tapTimerState.phase, state.tapTimerState.activeStartEpochMs) {
         while (state.tapTimerState.phase != TapTimerPhase.IDLE) {
             nowTickMs = System.currentTimeMillis()
             delay(1_000L)

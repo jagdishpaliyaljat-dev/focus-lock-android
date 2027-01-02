@@ -79,7 +79,7 @@ fun InsightsScreen(
     val deltaDown = (deltaPct ?: 0) <= 0
     var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(uiState.tapTimerState.phase, uiState.tapTimerState.activeStartedAtEpochMs) {
+    LaunchedEffect(uiState.tapTimerState.phase, uiState.tapTimerState.activeStartEpochMs) {
         while (uiState.tapTimerState.phase != TapTimerPhase.IDLE) {
             nowTickMs = System.currentTimeMillis()
             delay(1_000L)
