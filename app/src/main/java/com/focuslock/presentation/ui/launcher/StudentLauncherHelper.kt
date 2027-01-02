@@ -11,8 +11,12 @@ import android.provider.MediaStore
 import android.provider.Settings
 import com.focuslock.domain.model.AppInfo
 import com.focuslock.presentation.ui.MainActivity
+import com.focuslock.service.security.StudySessionRecord
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 /** Single row model shown in the minimal text-only Student Launcher. */
 data class LauncherAppItem(
@@ -23,8 +27,24 @@ data class LauncherAppItem(
     val isEssential: Boolean = false
 )
 
+/** Result of filtering the text-only app drawer against live location/time/limit blocks. */
+data class DrawerFilterResult(
+    val items: List<LauncherAppItem>,
+    val totalHiddenCount: Int,
+    val queryMatchedHidden: Boolean
+)
+
 object StudentLauncherHelper {
+    const val STYLE_IOS = "IOS"
+    const val STYLE_TEXT_MINIMAL = "TEXT_MINIMAL"
     const val MAX_PINNED_APPS = 6
+    const val MAX_IOS_HOME_APPS = 8
+
+    fun normalizeLauncherStyle(raw: String): String =
+        if (raw == STYLE_TEXT_MINIMAL) STYLE_TEXT_MINIMAL else STYLE_IOS
+
+    fun maxHomeAppsForStyle(style: String): Int =
+        if (normalizeLauncherStyle(style) == STYLE_IOS) MAX_IOS_HOME_APPS else MAX_PINNED_APPS
 
     private val PREFERRED_DEFAULT_KEYWORDS = listOf(
         "notes", "keep", "notion", "obsidian", "classroom",
@@ -145,15 +165,49 @@ object StudentLauncherHelper {
         val h = hour24.coerceIn(0, 23)
         val m = minute.coerceIn(0, 59)
         return if (is24Hour) {
-            String.format("%02d:%02d", h, m)
+            String.format(Locale.US, "%02d:%02d", h, m)
         } else {
             val hour12 = when {
                 h == 0 -> 12
                 h > 12 -> h - 12
                 else -> h
             }
-            String.format("%d:%02d", hour12, m)
+            String.format(Locale.US, "%d:%02d", hour12, m)
         }
+    }
+
+    /** Formats total studied minutes cleanly: "0m", "45m", "2h", "3h 20m". */
+    fun formatStudyTotal(totalMinutes: Int): String {
+        val safe = totalMinutes.coerceAtLeast(0)
+        val hours = safe / 60
+        val mins = safe % 60
+        return when {
+            hours == 0 -> "${mins}m"
+            mins == 0 -> "${hours}h"
+            else -> "${hours}h ${mins}m"
+        }
+    }
+
+    /** Formats Pomodoro countdown seconds as `MM:SS`. */
+    fun formatPomodoroCountdown(remainingSeconds: Int): String {
+        val safe = remainingSeconds.coerceAtLeast(0)
+        return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+    }
+
+    /** Sums study session minutes completed on [today] in the given [zoneId]. */
+    fun sumTodayStudyMinutes(
+        records: List<StudySessionRecord>,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Int {
+        var total = 0
+        for (record in records) {
+            val recordDate = Instant.ofEpochMilli(record.endedAtEpochMs).atZone(zoneId).toLocalDate()
+            if (recordDate == today) {
+                total += record.minutes.coerceAtLeast(0)
+            }
+        }
+        return total
     }
 
     /** Picks calm, study-friendly default pinned apps when the user hasn't customized pins yet. */
@@ -173,8 +227,10 @@ object StudentLauncherHelper {
 
     /**
      * Builds the minimal text-only drawer list.
-     * - When [hideBlocked] is true, blocked distracting apps are omitted completely to break dopamine loops.
-     * - Essential system apps (phone, settings, keyboard, etc.) are never marked blocked.
+     * - When [hideBlocked] is true, blocked distracting apps are omitted completely (and never searchable).
+     * - Reports [DrawerFilterResult.queryMatchedHidden] so the UI can show a calm non-clickable notice
+     *   when a user searches for an app that is currently locked by location, time, or daily limit.
+     * - Essential system apps (phone, settings, keyboard, etc.) are never hidden or marked blocked.
      */
     fun buildDrawerItems(
         apps: List<AppInfo>,
@@ -183,24 +239,28 @@ object StudentLauncherHelper {
         isBlockedCheck: (String) -> Boolean,
         isEssentialCheck: (String) -> Boolean,
         hideBlocked: Boolean
-    ): Pair<List<LauncherAppItem>, Int> {
+    ): DrawerFilterResult {
         val q = query.trim().lowercase()
         var hiddenCount = 0
+        var matchedHidden = false
         val items = mutableListOf<LauncherAppItem>()
 
         for (app in apps) {
             val essential = isEssentialCheck(app.packageName)
             val blocked = !essential && isBlockedCheck(app.packageName)
+            val matchesQuery = q.isBlank() ||
+                app.label.lowercase().contains(q) ||
+                app.packageName.lowercase().contains(q)
+
             if (blocked && hideBlocked) {
                 hiddenCount++
+                if (q.isNotBlank() && matchesQuery) {
+                    matchedHidden = true
+                }
                 continue
             }
-            if (q.isNotBlank() &&
-                !app.label.lowercase().contains(q) &&
-                !app.packageName.lowercase().contains(q)
-            ) {
-                continue
-            }
+            if (!matchesQuery) continue
+
             items.add(
                 LauncherAppItem(
                     packageName = app.packageName,
@@ -213,16 +273,27 @@ object StudentLauncherHelper {
         }
 
         val sorted = items.sortedBy { it.label.lowercase() }
-        return sorted to hiddenCount
+        return DrawerFilterResult(
+            items = sorted,
+            totalHiddenCount = hiddenCount,
+            queryMatchedHidden = matchedHidden
+        )
     }
 
-    /** Builds the minimal text-only Home list (max 6 pinned apps, filtered to allowed apps during Study Room). */
+    /**
+     * Builds the minimal text-only Home list (max 6 pinned apps).
+     * - Blocked apps are ALWAYS omitted while blocked (whether by ALLOWLIST, BLOCKLIST,
+     *   location, schedule, Bedtime, Pomodoro Study, Quick Focus, or daily limits) when
+     *   [hideBlocked] is true — without modifying the saved pin order.
+     * - The moment a blocked app unlocks again, it automatically reappears in its original slot.
+     */
     fun buildHomeItems(
         apps: List<AppInfo>,
         pinnedPackages: List<String>,
         allowlistActive: Boolean,
         isBlockedCheck: (String) -> Boolean,
         isEssentialCheck: (String) -> Boolean,
+        hideBlocked: Boolean = true,
         maxCount: Int = MAX_PINNED_APPS
     ): List<LauncherAppItem> {
         val byPkg = apps.associateBy { it.packageName }
@@ -254,16 +325,18 @@ object StudentLauncherHelper {
         return effectivePins
             .mapNotNull { pkg -> byPkg[pkg] }
             .distinctBy { it.packageName }
-            .take(maxCount)
-            .map { app ->
+            .mapNotNull { app ->
                 val essential = isEssentialCheck(app.packageName)
+                val blocked = !essential && isBlockedCheck(app.packageName)
+                if (blocked && hideBlocked) return@mapNotNull null
                 LauncherAppItem(
                     packageName = app.packageName,
                     label = app.label,
                     isPinned = true,
-                    isBlocked = !essential && isBlockedCheck(app.packageName),
+                    isBlocked = blocked,
                     isEssential = essential
                 )
             }
+            .take(maxCount)
     }
 }

@@ -10,9 +10,16 @@ import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.AppInfo
 import com.focuslock.presentation.ui.launcher.LauncherAppItem
 import com.focuslock.presentation.ui.launcher.StudentLauncherHelper
+import com.focuslock.service.blocking.AppLaunchTracker
 import com.focuslock.service.blocking.BlockingStateStore
+import com.focuslock.service.blocking.UsageLimitChecker
+import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.security.StudentLauncherPrefs
+import com.focuslock.service.study.PomodoroEngine
+import com.focuslock.service.study.PomodoroPhase
+import com.focuslock.service.study.PomodoroState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -32,11 +39,18 @@ data class StudentLauncherUiState(
     val homeApps: List<LauncherAppItem> = emptyList(),
     val drawerApps: List<LauncherAppItem> = emptyList(),
     val hiddenBlockedCount: Int = 0,
+    val queryMatchedHidden: Boolean = false,
     val prefs: StudentLauncherPrefs = StudentLauncherPrefs(),
     val activeRuleCount: Int = 0,
     val allowlistActive: Boolean = false,
     val allowlistRuleName: String? = null,
+    val activeStatusLabel: String? = null,
+    val unlockHint: String? = null,
+    val strictHideLocked: Boolean = false,
     val quickFocusRemainingMin: Int = 0,
+    val pomodoroState: PomodoroState = PomodoroState(),
+    val todayStudyMinutes: Int = 0,
+    val examLockActive: Boolean = false,
     val streakDays: Int = 0,
     val isDefaultLauncher: Boolean = false
 )
@@ -46,85 +60,159 @@ class StudentLauncherViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val blockingStateStore: BlockingStateStore,
     private val securityStateStore: SecurityStateStore,
-    private val blockLogRepository: BlockLogRepository
+    private val blockLogRepository: BlockLogRepository,
+    private val usageLimitChecker: UsageLimitChecker,
+    private val appLaunchTracker: AppLaunchTracker,
+    private val locationStateRefresher: LocationStateRefresher
 ) : ViewModel() {
 
     private val installedApps = MutableStateFlow<List<AppInfo>>(emptyList())
     private val searchQuery = MutableStateFlow("")
     private val isDefault = MutableStateFlow(StudentLauncherHelper.isDefaultLauncher(context))
+    private val todayLaunchCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     init {
         refreshApps()
     }
 
-    private data class LauncherLiveState(
+    private data class BlockingSnapshot(
+        val version: Long,
         val activeRules: Int,
         val allowlistInfo: Pair<String, Int>?,
-        val quickFocusRemaining: Int,
-        val streakDays: Int,
-        val isDefaultHome: Boolean
+        val statusSummary: String?,
+        val unlockHint: String?
     )
 
-    private val liveStateFlow = combine(
+    private data class StudySnapshot(
+        val focusPrefs: FocusModePrefs,
+        val launcherPrefs: StudentLauncherPrefs,
+        val todayStudyMinutes: Int,
+        val streakDays: Int,
+        val quickFocusRemaining: Int
+    )
+
+    private val blockingSnapshotFlow = combine(
+        blockingStateStore.blockingStateVersion,
         blockingStateStore.activeRuleCount,
         blockingStateStore.allowlistInfoFlow,
-        blockingStateStore.quickFocusRemainingMin,
-        blockLogRepository.getDailyCounts(30),
-        isDefault
-    ) { activeRules, allowlistInfo, quickFocusRemaining, dailyCounts, defaultHome ->
-        LauncherLiveState(
+        blockingStateStore.activeStatusSummary,
+        blockingStateStore.nextUnlockHint
+    ) { version, activeRules, allowlistInfo, statusSummary, unlockHint ->
+        BlockingSnapshot(
+            version = version,
             activeRules = activeRules,
             allowlistInfo = allowlistInfo,
-            quickFocusRemaining = quickFocusRemaining,
-            streakDays = computeStreak(dailyCounts.map { it.day }),
-            isDefaultHome = defaultHome
+            statusSummary = statusSummary,
+            unlockHint = unlockHint
         )
     }
 
-    val uiState: StateFlow<StudentLauncherUiState> = combine(
+    private val studySnapshotFlow = combine(
+        securityStateStore.focusModePrefsFlow,
+        securityStateStore.studentLauncherPrefsFlow,
+        securityStateStore.studySessionsFlow,
+        blockLogRepository.getDailyCounts(30),
+        blockingStateStore.quickFocusRemainingMin
+    ) { focusPrefs, launcherPrefs, sessions, dailyCounts, quickRemaining ->
+        StudySnapshot(
+            focusPrefs = focusPrefs,
+            launcherPrefs = launcherPrefs,
+            todayStudyMinutes = StudentLauncherHelper.sumTodayStudyMinutes(sessions),
+            streakDays = computeStreak(dailyCounts.map { it.day }),
+            quickFocusRemaining = quickRemaining
+        )
+    }
+
+    private val uiContextFlow = combine(
         installedApps,
         searchQuery,
-        securityStateStore.studentLauncherPrefsFlow,
-        liveStateFlow
-    ) { apps, query, prefs, live ->
-        val allowlistActive = live.allowlistInfo != null
-        val effectivePinnedList = if (prefs.pinnedPackages.isNotEmpty()) {
-            prefs.pinnedPackages
+        isDefault,
+        todayLaunchCounts
+    ) { apps, query, defaultHome, launchCounts ->
+        UiInputs(apps, query, defaultHome, launchCounts)
+    }
+
+    private data class UiInputs(
+        val apps: List<AppInfo>,
+        val query: String,
+        val isDefaultHome: Boolean,
+        val launchCounts: Map<String, Int>
+    )
+
+    val uiState: StateFlow<StudentLauncherUiState> = combine(
+        uiContextFlow,
+        blockingSnapshotFlow,
+        studySnapshotFlow
+    ) { inputs, blocking, study ->
+        val nowEpoch = System.currentTimeMillis()
+        val allowlistActive = blocking.allowlistInfo != null
+        val examLockActive = study.focusPrefs.isExamLockActive(nowEpoch)
+        val pomodoroBreak = study.focusPrefs.isPomodoroBreakActive(nowEpoch)
+        val strictHideLocked = blocking.activeRules > 0 ||
+            study.focusPrefs.isQuickFocusActive() ||
+            study.focusPrefs.isPomodoroStudyActive(nowEpoch) ||
+            study.focusPrefs.isBedtimeActive(nowEpoch) ||
+            examLockActive
+        // Always enforce hiding while any rule/focus/study/bedtime/exam lock is active.
+        val effectiveHideBlocked = strictHideLocked || study.launcherPrefs.hideBlockedInDrawer
+
+        val maxHomeApps = StudentLauncherHelper.maxHomeAppsForStyle(study.launcherPrefs.launcherStyle)
+        val effectivePinnedList = if (study.launcherPrefs.pinnedPackages.isNotEmpty()) {
+            study.launcherPrefs.pinnedPackages
         } else {
-            StudentLauncherHelper.pickDefaultPinnedPackages(apps)
+            StudentLauncherHelper.pickDefaultPinnedPackages(inputs.apps, maxCount = maxHomeApps)
         }
         val effectivePinnedSet = effectivePinnedList.toSet()
 
+        val blockedPredicate: (String) -> Boolean = { pkg ->
+            isEffectivelyBlocked(
+                packageName = pkg,
+                focusPrefs = study.focusPrefs,
+                launchCounts = inputs.launchCounts,
+                pomodoroBreakActive = pomodoroBreak
+            )
+        }
+        val essentialPredicate: (String) -> Boolean = { BlockingStateStore.isEssentialPackage(it) }
+
         val homeItems = StudentLauncherHelper.buildHomeItems(
-            apps = apps,
+            apps = inputs.apps,
             pinnedPackages = effectivePinnedList,
             allowlistActive = allowlistActive,
-            isBlockedCheck = { blockingStateStore.isBlocked(it) },
-            isEssentialCheck = { BlockingStateStore.isEssentialPackage(it) }
+            isBlockedCheck = blockedPredicate,
+            isEssentialCheck = essentialPredicate,
+            hideBlocked = effectiveHideBlocked,
+            maxCount = maxHomeApps
         )
 
-        val (drawerItems, hiddenCount) = StudentLauncherHelper.buildDrawerItems(
-            apps = apps,
+        val drawerResult = StudentLauncherHelper.buildDrawerItems(
+            apps = inputs.apps,
             pinnedPackages = effectivePinnedSet,
-            query = query,
-            isBlockedCheck = { blockingStateStore.isBlocked(it) },
-            isEssentialCheck = { BlockingStateStore.isEssentialPackage(it) },
-            hideBlocked = prefs.hideBlockedInDrawer
+            query = inputs.query,
+            isBlockedCheck = blockedPredicate,
+            isEssentialCheck = essentialPredicate,
+            hideBlocked = effectiveHideBlocked
         )
 
         StudentLauncherUiState(
-            isLoading = apps.isEmpty(),
-            searchQuery = query,
+            isLoading = inputs.apps.isEmpty(),
+            searchQuery = inputs.query,
             homeApps = homeItems,
-            drawerApps = drawerItems,
-            hiddenBlockedCount = hiddenCount,
-            prefs = prefs,
-            activeRuleCount = live.activeRules,
+            drawerApps = drawerResult.items,
+            hiddenBlockedCount = drawerResult.totalHiddenCount,
+            queryMatchedHidden = drawerResult.queryMatchedHidden,
+            prefs = study.launcherPrefs,
+            activeRuleCount = blocking.activeRules,
             allowlistActive = allowlistActive,
-            allowlistRuleName = live.allowlistInfo?.first,
-            quickFocusRemainingMin = live.quickFocusRemaining,
-            streakDays = live.streakDays,
-            isDefaultLauncher = live.isDefaultHome
+            allowlistRuleName = blocking.allowlistInfo?.first,
+            activeStatusLabel = blocking.statusSummary,
+            unlockHint = blocking.unlockHint,
+            strictHideLocked = strictHideLocked,
+            quickFocusRemainingMin = study.quickFocusRemaining,
+            pomodoroState = study.focusPrefs.pomodoroState,
+            todayStudyMinutes = study.todayStudyMinutes,
+            examLockActive = examLockActive,
+            streakDays = study.streakDays,
+            isDefaultLauncher = inputs.isDefaultHome
         )
     }.stateIn(
         scope = viewModelScope,
@@ -137,8 +225,37 @@ class StudentLauncherViewModel @Inject constructor(
         blockingStateStore.refresh()
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { queryLaunchableApps() }
+            val counts = withContext(Dispatchers.IO) { appLaunchTracker.getAllTodayCounts() }
             installedApps.value = loaded
+            todayLaunchCounts.value = counts
         }
+    }
+
+    /**
+     * Called on every minute boundary and resume so schedule endings, Bedtime endings,
+     * Pomodoro Study->Break transitions, and daily limit resets update app visibility live.
+     */
+    fun onMinuteTick() {
+        blockingStateStore.refresh()
+        viewModelScope.launch {
+            val counts = withContext(Dispatchers.IO) { appLaunchTracker.getAllTodayCounts() }
+            todayLaunchCounts.value = counts
+
+            val nowEpoch = System.currentTimeMillis()
+            val currentPomo = blockingStateStore.focusModePrefs.pomodoroState
+            val (nextPomo, completedMinutes) = PomodoroEngine.advanceIfDue(currentPomo, nowEpoch)
+            if (nextPomo != currentPomo) {
+                if (completedMinutes != null && completedMinutes > 0) {
+                    securityStateStore.recordStudySession(currentPomo.subject, completedMinutes, nowEpoch)
+                }
+                securityStateStore.updatePomodoroState(nextPomo)
+                blockingStateStore.refresh()
+            }
+        }
+    }
+
+    fun refreshLocationNow() {
+        locationStateRefresher.requestRefresh(freshFix = true)
     }
 
     fun updateSearch(query: String) {
@@ -151,12 +268,13 @@ class StudentLauncherViewModel @Inject constructor(
 
     fun togglePin(packageName: String) {
         viewModelScope.launch {
+            val maxPins = StudentLauncherHelper.maxHomeAppsForStyle(uiState.value.prefs.launcherStyle)
             val current = uiState.value.prefs.pinnedPackages.ifEmpty {
-                StudentLauncherHelper.pickDefaultPinnedPackages(installedApps.value)
+                StudentLauncherHelper.pickDefaultPinnedPackages(installedApps.value, maxCount = maxPins)
             }.toMutableList()
             if (packageName in current) {
                 current.remove(packageName)
-            } else if (current.size < StudentLauncherHelper.MAX_PINNED_APPS) {
+            } else if (current.size < maxPins) {
                 current.add(packageName)
             } else {
                 // Replace oldest pin so the user's new pick always feels responsive.
@@ -167,7 +285,26 @@ class StudentLauncherViewModel @Inject constructor(
         }
     }
 
+    fun setLauncherStyle(style: String) {
+        viewModelScope.launch {
+            securityStateStore.setLauncherStyle(style)
+        }
+    }
+
+    fun setDarkWallpaper(dark: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setLauncherDarkWallpaper(dark)
+        }
+    }
+
+    fun setMonochromeIcons(monochrome: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setLauncherMonochromeIcons(monochrome)
+        }
+    }
+
     fun setHideBlockedInDrawer(hide: Boolean) {
+        if (!hide && uiState.value.strictHideLocked) return
         viewModelScope.launch {
             securityStateStore.setLauncherHideBlocked(hide)
         }
@@ -185,6 +322,33 @@ class StudentLauncherViewModel @Inject constructor(
         }
     }
 
+    fun startPomodoro(subject: String, studyMinutes: Int, breakMinutes: Int) {
+        viewModelScope.launch {
+            val next = PomodoroEngine.startStudy(
+                subject = subject,
+                studyMinutes = studyMinutes,
+                breakMinutes = breakMinutes
+            )
+            securityStateStore.updatePomodoroState(next)
+            blockingStateStore.refresh()
+        }
+    }
+
+    fun stopPomodoro() {
+        viewModelScope.launch {
+            val current = blockingStateStore.focusModePrefs.pomodoroState
+            securityStateStore.updatePomodoroState(
+                PomodoroState(
+                    phase = PomodoroPhase.IDLE,
+                    subject = current.subject,
+                    studyMinutes = current.studyMinutes,
+                    breakMinutes = current.breakMinutes
+                )
+            )
+            blockingStateStore.refresh()
+        }
+    }
+
     fun startQuickFocus(minutes: Int) {
         viewModelScope.launch {
             securityStateStore.startQuickFocus(minutes)
@@ -197,6 +361,21 @@ class StudentLauncherViewModel @Inject constructor(
             securityStateStore.stopQuickFocus()
             blockingStateStore.refresh()
         }
+    }
+
+    private fun isEffectivelyBlocked(
+        packageName: String,
+        focusPrefs: FocusModePrefs,
+        launchCounts: Map<String, Int>,
+        pomodoroBreakActive: Boolean
+    ): Boolean {
+        if (pomodoroBreakActive) return false
+        if (BlockingStateStore.isEssentialPackage(packageName)) return false
+        if (blockingStateStore.isBlocked(packageName)) return true
+        if (usageLimitChecker.isLimitExceeded(packageName, focusPrefs.dailyLimits)) return true
+        val launchCap = focusPrefs.dailyLaunchLimits[packageName] ?: 0
+        if (AppLaunchTracker.isQuotaReached(launchCounts[packageName] ?: 0, launchCap)) return true
+        return false
     }
 
     private fun queryLaunchableApps(): List<AppInfo> {

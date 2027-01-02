@@ -170,8 +170,8 @@ fun SettingsScreen(
             // 1b. Student Launcher (optional text-only Home mode)
             GroupedSection(title = "Student Launcher") {
                 MinimalRow(
-                    title = "Text-only Home mode",
-                    subtitle = if (isDefaultHome) "Active default Home app · calm study list" else "Olauncher-style minimal Home screen",
+                    title = "iOS / Student Home mode",
+                    subtitle = if (isDefaultHome) "Active default Home app · dynamic hiding" else "iPhone-style glass Home or Minimal Text",
                     icon = Icons.Rounded.Home,
                     iconTint = P.accent,
                     iconBg = P.accentSoft,

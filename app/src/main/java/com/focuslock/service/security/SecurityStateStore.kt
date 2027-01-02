@@ -62,13 +62,19 @@ private val KEY_LAUNCHER_HIDE_BLOCKED = booleanPreferencesKey("student_launcher_
 private val KEY_LAUNCHER_EXAM_NAME = stringPreferencesKey("student_launcher_exam_name")
 private val KEY_LAUNCHER_EXAM_DATE_ISO = stringPreferencesKey("student_launcher_exam_date_iso")
 private val KEY_LAUNCHER_DAILY_GOAL = stringPreferencesKey("student_launcher_daily_goal")
+private val KEY_LAUNCHER_STYLE = stringPreferencesKey("student_launcher_style")
+private val KEY_LAUNCHER_DARK_WALLPAPER = booleanPreferencesKey("student_launcher_dark_wallpaper")
+private val KEY_LAUNCHER_MONOCHROME_ICONS = booleanPreferencesKey("student_launcher_monochrome_icons")
 
 data class StudentLauncherPrefs(
     val pinnedPackages: List<String> = emptyList(),
     val hideBlockedInDrawer: Boolean = true,
     val examName: String = "",
     val examDateIso: String = "",
-    val dailyStudyGoal: String = ""
+    val dailyStudyGoal: String = "",
+    val launcherStyle: String = "IOS",
+    val darkWallpaper: Boolean = false,
+    val monochromeIcons: Boolean = true
 )
 
 @Serializable
@@ -460,12 +466,15 @@ class SecurityStateStore @Inject constructor(
             hideBlockedInDrawer = prefs[KEY_LAUNCHER_HIDE_BLOCKED] ?: true,
             examName = prefs[KEY_LAUNCHER_EXAM_NAME].orEmpty(),
             examDateIso = prefs[KEY_LAUNCHER_EXAM_DATE_ISO].orEmpty(),
-            dailyStudyGoal = prefs[KEY_LAUNCHER_DAILY_GOAL].orEmpty()
+            dailyStudyGoal = prefs[KEY_LAUNCHER_DAILY_GOAL].orEmpty(),
+            launcherStyle = prefs[KEY_LAUNCHER_STYLE] ?: "IOS",
+            darkWallpaper = prefs[KEY_LAUNCHER_DARK_WALLPAPER] ?: false,
+            monochromeIcons = prefs[KEY_LAUNCHER_MONOCHROME_ICONS] ?: true
         )
     }
 
     suspend fun setLauncherPinnedPackages(packages: List<String>) {
-        val clean = packages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(6)
+        val clean = packages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(8)
         context.securityDataStore.edit { prefs ->
             prefs[KEY_LAUNCHER_PINNED_JSON] = json.encodeToString(clean)
         }
@@ -473,6 +482,19 @@ class SecurityStateStore @Inject constructor(
 
     suspend fun setLauncherHideBlocked(hide: Boolean) {
         context.securityDataStore.edit { it[KEY_LAUNCHER_HIDE_BLOCKED] = hide }
+    }
+
+    suspend fun setLauncherStyle(style: String) {
+        val normalized = if (style == "TEXT_MINIMAL") "TEXT_MINIMAL" else "IOS"
+        context.securityDataStore.edit { it[KEY_LAUNCHER_STYLE] = normalized }
+    }
+
+    suspend fun setLauncherDarkWallpaper(dark: Boolean) {
+        context.securityDataStore.edit { it[KEY_LAUNCHER_DARK_WALLPAPER] = dark }
+    }
+
+    suspend fun setLauncherMonochromeIcons(monochrome: Boolean) {
+        context.securityDataStore.edit { it[KEY_LAUNCHER_MONOCHROME_ICONS] = monochrome }
     }
 
     suspend fun setLauncherExamGoal(examName: String, examDateIso: String) {

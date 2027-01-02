@@ -78,6 +78,22 @@ class BlockingStateStore @Inject constructor(
     private val _quickFocusRemainingMin = MutableStateFlow(0)
     val quickFocusRemainingMin: StateFlow<Int> = _quickFocusRemainingMin.asStateFlow()
 
+    private val _blockingStateVersion = MutableStateFlow(0L)
+    /** Increments whenever effective blocked/allowlist/bedtime/pomodoro/rule state changes. */
+    val blockingStateVersion: StateFlow<Long> = _blockingStateVersion.asStateFlow()
+
+    private val _activeStatusSummary = MutableStateFlow<String?>(null)
+    /** Concise status label for the launcher header (e.g. "Library", "Study Room", "Bedtime"). */
+    val activeStatusSummary: StateFlow<String?> = _activeStatusSummary.asStateFlow()
+
+    private val _nextUnlockHint = MutableStateFlow<String?>(null)
+    /** Calm hint explaining when currently hidden apps unlock automatically. */
+    val nextUnlockHint: StateFlow<String?> = _nextUnlockHint.asStateFlow()
+
+    @Volatile private var lastActiveRuleIds: Set<String> = emptySet()
+    @Volatile private var lastQuickFocusActive: Boolean = false
+    @Volatile private var lastExamLockActive: Boolean = false
+
     fun start() {
         scope.launch {
             securityStateStore.emergencyUnlockUntilFlow.collectLatest { until ->
@@ -116,8 +132,18 @@ class BlockingStateStore @Inject constructor(
     fun refresh() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowEpoch = System.currentTimeMillis()
+        val prevBlocked = blockedPackages
+        val prevAllowlistActive = allowlistActive
+        val prevAllowed = allowedPackages
+        val prevActiveIds = lastActiveRuleIds
+        val prevBedtime = bedtimeActiveNow
+        val prevBreak = pomodoroBreakActiveNow
+        val prevQuickFocus = lastQuickFocusActive
+        val prevExamLock = lastExamLockActive
+
         bedtimeActiveNow = _focusModePrefs.isBedtimeActive(nowEpoch)
         pomodoroBreakActiveNow = _focusModePrefs.isPomodoroBreakActive(nowEpoch)
+        val examLockActiveNow = _focusModePrefs.isExamLockActive(nowEpoch)
 
         val quickFocusActive = _focusModePrefs.isQuickFocusActive(nowElapsed) ||
             _focusModePrefs.isPomodoroStudyActive(nowEpoch)
@@ -156,12 +182,44 @@ class BlockingStateStore @Inject constructor(
         allowlistActive = result.allowlistActive
         allowedPackages = result.allowedPackages
         allowlistRuleName = result.allowlistReason
+        lastActiveRuleIds = result.activeRuleIds
+        lastQuickFocusActive = quickFocusActive
+        lastExamLockActive = examLockActiveNow
+
+        val activeRuleObjects = currentRules.filter { it.id in result.activeRuleIds }
+        val (statusLabel, unlockHint) = computeStatusAndHint(
+            activeRules = activeRuleObjects,
+            allowlistActive = result.allowlistActive,
+            bedtimeActive = bedtimeActiveNow,
+            bedtimeEndMinute = _focusModePrefs.bedtimeEndMinute,
+            pomodoroBreakActive = pomodoroBreakActiveNow,
+            pomodoroState = _focusModePrefs.pomodoroState,
+            quickFocusRemainingMin = _quickFocusRemainingMin.value,
+            quickFocusActive = quickFocusActive,
+            examLockActive = examLockActiveNow,
+            nowEpochMs = nowEpoch
+        )
+        _activeStatusSummary.value = statusLabel
+        _nextUnlockHint.value = unlockHint
+
         _activeRuleCount.value = result.activeRuleIds.size
         _allowlistActiveFlow.value = result.allowlistActive
         _allowlistInfoFlow.value = if (result.allowlistActive && result.allowlistReason != null) {
             result.allowlistReason to result.allowedPackages.size
         } else {
             null
+        }
+
+        val stateChanged = prevBlocked != blockedPackages ||
+            prevAllowlistActive != allowlistActive ||
+            prevAllowed != allowedPackages ||
+            prevActiveIds != lastActiveRuleIds ||
+            prevBedtime != bedtimeActiveNow ||
+            prevBreak != pomodoroBreakActiveNow ||
+            prevQuickFocus != quickFocusActive ||
+            prevExamLock != examLockActiveNow
+        if (stateChanged) {
+            _blockingStateVersion.value = _blockingStateVersion.value + 1L
         }
     }
 
@@ -378,6 +436,73 @@ class BlockingStateStore @Inject constructor(
                 allowedPackages = allowed,
                 allowlistReason = allowlistLabel
             )
+        }
+
+        internal fun computeStatusAndHint(
+            activeRules: List<Rule>,
+            allowlistActive: Boolean,
+            bedtimeActive: Boolean,
+            bedtimeEndMinute: Int,
+            pomodoroBreakActive: Boolean,
+            pomodoroState: com.focuslock.service.study.PomodoroState,
+            quickFocusRemainingMin: Int,
+            quickFocusActive: Boolean,
+            examLockActive: Boolean,
+            nowEpochMs: Long
+        ): Pair<String?, String?> {
+            if (pomodoroBreakActive) {
+                val mins = ((pomodoroState.remainingSeconds(nowEpochMs) + 59) / 60).coerceAtLeast(1)
+                return "BREAK · ${mins}M" to "Study resumes in ${mins}m"
+            }
+            if (pomodoroState.phase == com.focuslock.service.study.PomodoroPhase.STUDY &&
+                nowEpochMs < pomodoroState.phaseEndsAtEpochMs
+            ) {
+                val mins = ((pomodoroState.remainingSeconds(nowEpochMs) + 59) / 60).coerceAtLeast(1)
+                val subject = pomodoroState.subject.trim().ifBlank { "STUDY" }.uppercase()
+                return "$subject · ${mins}M" to "Break starts in ${mins}m"
+            }
+            if (examLockActive) {
+                return "EXAM LOCK" to "Strict exam lock active"
+            }
+            if (allowlistActive) {
+                val rule = activeRules.firstOrNull { it.ruleMode == RuleMode.ALLOWLIST }
+                val hint = rule?.let { ruleUnlockHint(it) } ?: "Leave zone or wait for schedule end"
+                return "STUDY ROOM" to hint
+            }
+            if (activeRules.isNotEmpty()) {
+                val label = if (activeRules.size == 1) {
+                    activeRules.first().name.trim().ifBlank { "FOCUS ACTIVE" }.uppercase()
+                } else {
+                    "${activeRules.size} RULES ACTIVE"
+                }
+                val hint = if (activeRules.size == 1) {
+                    ruleUnlockHint(activeRules.first())
+                } else {
+                    "Unlocks when active zones or schedules end"
+                }
+                return label to hint
+            }
+            if (bedtimeActive) {
+                val endStr = formatMinuteOfDay(bedtimeEndMinute)
+                return "BEDTIME" to "Unlocks at $endStr"
+            }
+            if (quickFocusActive && quickFocusRemainingMin > 0) {
+                return "DEEP FOCUS · ${quickFocusRemainingMin}M" to "Unlocks in ${quickFocusRemainingMin}m"
+            }
+            return null to null
+        }
+
+        private fun ruleUnlockHint(rule: Rule): String = when {
+            rule.triggerType == RuleTriggerType.SCHEDULE_ONLY && rule.schedule.enabled ->
+                "Unlocks at ${formatMinuteOfDay(rule.schedule.endMinuteOfDay)}"
+            rule.schedule.enabled && !(rule.schedule.startMinuteOfDay == 0 && rule.schedule.endMinuteOfDay == 1439) ->
+                "Leave ${rule.name} or wait until ${formatMinuteOfDay(rule.schedule.endMinuteOfDay)}"
+            else -> "Leave ${rule.name} to unlock"
+        }
+
+        internal fun formatMinuteOfDay(minuteOfDay: Int): String {
+            val clamped = minuteOfDay.coerceIn(0, 1439)
+            return String.format(java.util.Locale.US, "%02d:%02d", clamped / 60, clamped % 60)
         }
     }
 }

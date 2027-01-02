@@ -3,6 +3,7 @@ package com.focuslock.presentation.ui.launcher
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.focuslock.domain.model.StudyPresets
 import com.focuslock.presentation.ui.components.Eyebrow
 import com.focuslock.presentation.ui.components.FocusChip
 import com.focuslock.presentation.ui.components.FocusTextField
@@ -72,6 +76,7 @@ import com.focuslock.presentation.ui.theme.P
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
 import com.focuslock.presentation.viewmodel.StudentLauncherViewModel
+import com.focuslock.service.study.PomodoroPhase
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
@@ -85,24 +90,42 @@ fun StudentLauncherScreen(
     viewModel: StudentLauncherViewModel,
     drawerOpen: Boolean,
     onSetDrawerOpen: (Boolean) -> Unit,
-    onRequestDefaultLauncher: () -> Unit
+    onRequestDefaultLauncher: () -> Unit,
+    onDarkAppearanceChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var selectedApp by remember { mutableStateOf<LauncherAppItem?>(null) }
-    var showFocusDialog by remember { mutableStateOf(false) }
+    var showStudyDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var showLauncherSettings by remember { mutableStateOf(false) }
     var showExamDialog by remember { mutableStateOf(false) }
 
-    // Tick precisely on minute boundaries to keep the launcher clock live with minimal CPU use.
-    LaunchedEffect(Unit) {
+    val isIosStyle = StudentLauncherHelper.normalizeLauncherStyle(state.prefs.launcherStyle) ==
+        StudentLauncherHelper.STYLE_IOS
+    val iosPalette = iosPaletteFor(state.prefs.darkWallpaper)
+    val effectiveDark = isIosStyle && state.prefs.darkWallpaper
+
+    LaunchedEffect(effectiveDark) {
+        onDarkAppearanceChanged(effectiveDark)
+    }
+
+    val pomodoroRunning = state.pomodoroState.phase != PomodoroPhase.IDLE
+
+    // Tick every minute on minute boundaries (or every second only while Pomodoro is active)
+    // so schedules, Bedtime, Pomodoro transitions, and blocked apps update live with low CPU use.
+    LaunchedEffect(pomodoroRunning) {
         while (true) {
             nowTick = System.currentTimeMillis()
-            val sec = LocalTime.now().second
-            val delayMs = ((60 - sec) * 1000L).coerceIn(5_000L, 60_000L)
+            viewModel.onMinuteTick()
+            val delayMs = if (pomodoroRunning) {
+                1_000L
+            } else {
+                val sec = LocalTime.now().second
+                ((60 - sec) * 1000L).coerceIn(5_000L, 60_000L)
+            }
             delay(delayMs)
         }
     }
@@ -113,8 +136,15 @@ fun StudentLauncherScreen(
         StudentLauncherHelper.formatClock(t.hour, t.minute, is24Hour)
     }
     val dateText = remember(nowTick) { LocalDate.now().format(dateFormatter) }
+    val examDaysLeft = remember(state.prefs.examDateIso, nowTick) {
+        StudentLauncherHelper.computeDaysUntilExam(state.prefs.examDateIso)
+    }
     val examCountdownText = remember(state.prefs.examName, state.prefs.examDateIso, nowTick) {
         StudentLauncherHelper.formatExamCountdown(state.prefs.examName, state.prefs.examDateIso)
+    }
+    val pomodoroCountdownText = remember(state.pomodoroState, nowTick) {
+        if (state.pomodoroState.phase == PomodoroPhase.IDLE) null
+        else StudentLauncherHelper.formatPomodoroCountdown(state.pomodoroState.remainingSeconds(nowTick))
     }
 
     BackHandler(enabled = drawerOpen) {
@@ -122,10 +152,16 @@ fun StudentLauncherScreen(
         onSetDrawerOpen(false)
     }
 
+    val bgModifier = if (isIosStyle) {
+        Modifier.background(iosWallpaperBrush(iosPalette))
+    } else {
+        Modifier.background(P.canvas)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(P.canvas)
+            .then(bgModifier)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -142,16 +178,67 @@ fun StudentLauncherScreen(
             },
             label = "launcherMode"
         ) { isDrawer ->
-            if (!isDrawer) {
-                MinimalHomeContent(
+            when {
+                isIosStyle && !isDrawer -> IosHomeContent(
+                    state = state,
+                    palette = iosPalette,
+                    timeText = timeText,
+                    dateText = dateText,
+                    examDaysLeft = examDaysLeft,
+                    pomodoroCountdownText = pomodoroCountdownText,
+                    onClockClick = { StudentLauncherHelper.openClock(context) },
+                    onIslandClick = {
+                        if (state.pomodoroState.phase != PomodoroPhase.IDLE) showStudyDialog = true
+                        else StudentLauncherHelper.openFocusLockApp(context)
+                    },
+                    onExamClick = { showExamDialog = true },
+                    onGoalClick = { showGoalDialog = true },
+                    onStudyClick = { showStudyDialog = true },
+                    onPhoneClick = { StudentLauncherHelper.openDialer(context) },
+                    onCameraClick = { StudentLauncherHelper.openCamera(context) },
+                    onOpenDrawer = { onSetDrawerOpen(true) },
+                    onOpenSettings = { showLauncherSettings = true },
+                    onAppClick = { item ->
+                        if (item.isBlocked) {
+                            StudentLauncherHelper.openFocusLockApp(context)
+                        } else {
+                            StudentLauncherHelper.launchApp(context, item.packageName)
+                        }
+                    },
+                    onAppLongClick = { selectedApp = it }
+                )
+                isIosStyle && isDrawer -> IosAppLibraryContent(
+                    state = state,
+                    palette = iosPalette,
+                    onQueryChange = viewModel::updateSearch,
+                    onClose = {
+                        viewModel.clearSearch()
+                        onSetDrawerOpen(false)
+                    },
+                    onOpenSettings = { showLauncherSettings = true },
+                    onAppClick = { item ->
+                        if (item.isBlocked) {
+                            StudentLauncherHelper.openFocusLockApp(context)
+                        } else {
+                            val launched = StudentLauncherHelper.launchApp(context, item.packageName)
+                            if (launched) {
+                                viewModel.clearSearch()
+                                onSetDrawerOpen(false)
+                            }
+                        }
+                    },
+                    onAppLongClick = { selectedApp = it }
+                )
+                !isDrawer -> MinimalHomeContent(
                     state = state,
                     timeText = timeText,
                     dateText = dateText,
                     examCountdownText = examCountdownText,
+                    pomodoroCountdownText = pomodoroCountdownText,
                     onClockClick = { StudentLauncherHelper.openClock(context) },
                     onGoalClick = { showGoalDialog = true },
                     onFocusBadgeClick = { StudentLauncherHelper.openFocusLockApp(context) },
-                    onQuickFocusClick = { showFocusDialog = true },
+                    onStudyClick = { showStudyDialog = true },
                     onPhoneClick = { StudentLauncherHelper.openDialer(context) },
                     onCameraClick = { StudentLauncherHelper.openCamera(context) },
                     onOpenDrawer = { onSetDrawerOpen(true) },
@@ -164,8 +251,7 @@ fun StudentLauncherScreen(
                     },
                     onAppLongClick = { selectedApp = it }
                 )
-            } else {
-                MinimalDrawerContent(
+                else -> MinimalDrawerContent(
                     state = state,
                     onQueryChange = viewModel::updateSearch,
                     onClose = {
@@ -237,39 +323,73 @@ fun StudentLauncherScreen(
         )
     }
 
-    // Quick Deep Focus / Pomodoro modal
-    if (showFocusDialog) {
+    // Aspirant Pomodoro Subject Timer modal (reuses PomodoroEngine + StudyPresets)
+    if (showStudyDialog) {
+        var selectedSubject by remember(state.pomodoroState.subject) {
+            mutableStateOf(
+                state.pomodoroState.subject.ifBlank { StudyPresets.STUDY_SUBJECTS.first() }
+            )
+        }
+        val activePhase = state.pomodoroState.phase
         AlertDialog(
-            onDismissRequest = { showFocusDialog = false },
+            onDismissRequest = { showStudyDialog = false },
             containerColor = P.surfaceElevated,
             shape = RoundedCornerShape(24.dp),
             title = {
                 Text(
-                    text = if (state.quickFocusRemainingMin > 0) "Deep Focus active" else "Start Deep Focus",
+                    text = when (activePhase) {
+                        PomodoroPhase.STUDY -> "${state.pomodoroState.subject} · Study"
+                        PomodoroPhase.BREAK -> "Short Break (No Reels)"
+                        PomodoroPhase.IDLE -> "Start Study Session"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     color = P.ink
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (state.quickFocusRemainingMin > 0) {
-                            "${state.quickFocusRemainingMin} minutes remaining. Distracting apps stay quiet."
-                        } else {
-                            "Pick a calm study sprint. Distracting apps stay locked until time is up."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = P.muted
-                    )
-                    if (state.quickFocusRemainingMin <= 0) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(25, 50, 90).forEach { mins ->
+                    if (activePhase != PomodoroPhase.IDLE) {
+                        Text(
+                            text = if (activePhase == PomodoroPhase.STUDY) {
+                                "${pomodoroCountdownText ?: "00:00"} left. Distracting apps are hidden automatically."
+                            } else {
+                                "${pomodoroCountdownText ?: "00:00"} left. Apps unlocked for break — Reels/Shorts stay blocked."
+                            },
+                            style = MaterialTheme.typography.bodyMedium.tabular(),
+                            color = P.muted
+                        )
+                    } else {
+                        Text(
+                            text = "Distracting apps vanish while you study and return automatically on break.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                        Eyebrow("Subject")
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StudyPresets.STUDY_SUBJECTS.forEach { subject ->
                                 FocusChip(
-                                    text = "${mins}m",
+                                    text = subject,
+                                    selected = selectedSubject == subject,
+                                    onClick = { selectedSubject = subject }
+                                )
+                            }
+                        }
+                        Eyebrow("Cycle")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("25 / 5", 25, 5),
+                                Triple("50 / 10", 50, 10),
+                                Triple("90 / 15", 90, 15)
+                            ).forEach { (label, studyMin, breakMin) ->
+                                FocusChip(
+                                    text = label,
                                     selected = false,
                                     onClick = {
-                                        viewModel.startQuickFocus(mins)
-                                        showFocusDialog = false
+                                        viewModel.startPomodoro(selectedSubject, studyMin, breakMin)
+                                        showStudyDialog = false
                                     }
                                 )
                             }
@@ -278,24 +398,31 @@ fun StudentLauncherScreen(
                 }
             },
             confirmButton = {
-                if (state.quickFocusRemainingMin > 0) {
+                if (activePhase != PomodoroPhase.IDLE) {
+                    TextButton(onClick = {
+                        viewModel.stopPomodoro()
+                        showStudyDialog = false
+                    }) {
+                        Text("End session", color = P.danger, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (state.quickFocusRemainingMin > 0) {
                     TextButton(onClick = {
                         viewModel.stopQuickFocus()
-                        showFocusDialog = false
+                        showStudyDialog = false
                     }) {
-                        Text("End early", color = P.danger, fontWeight = FontWeight.SemiBold)
+                        Text("End Quick Focus", color = P.danger, fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     TextButton(onClick = {
-                        showFocusDialog = false
+                        showStudyDialog = false
                         StudentLauncherHelper.openFocusLockApp(context)
                     }) {
-                        Text("Open Focus Lock", color = P.accent, fontWeight = FontWeight.SemiBold)
+                        Text("Dashboard", color = P.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFocusDialog = false }) {
+                TextButton(onClick = { showStudyDialog = false }) {
                     Text("Close", color = P.muted)
                 }
             }
@@ -353,7 +480,7 @@ fun StudentLauncherScreen(
                         value = examName,
                         onValueChange = { examName = it.take(40) },
                         label = "Exam name",
-                        placeholder = "JEE Main, NEET, Semester Finals…"
+                        placeholder = "JEE Main, NEET, UPSC, Finals…"
                     )
                     FocusTextField(
                         value = examDate,
@@ -391,6 +518,50 @@ fun StudentLauncherScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Eyebrow("Style")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FocusChip(
+                            text = "iPhone / iOS",
+                            selected = isIosStyle,
+                            onClick = { viewModel.setLauncherStyle(StudentLauncherHelper.STYLE_IOS) }
+                        )
+                        FocusChip(
+                            text = "Minimal Text",
+                            selected = !isIosStyle,
+                            onClick = { viewModel.setLauncherStyle(StudentLauncherHelper.STYLE_TEXT_MINIMAL) }
+                        )
+                    }
+                    if (isIosStyle) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Dark OLED wallpaper", style = MaterialTheme.typography.titleSmall, color = P.ink)
+                                Text("Midnight glass mode for night study", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            FocusToggle(
+                                checked = state.prefs.darkWallpaper,
+                                onCheckedChange = viewModel::setDarkWallpaper
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Monochrome icons", style = MaterialTheme.typography.titleSmall, color = P.ink)
+                                Text("iOS 18 calm tint reduces visual noise", style = MaterialTheme.typography.bodySmall, color = P.muted)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            FocusToggle(
+                                checked = state.prefs.monochromeIcons,
+                                onCheckedChange = viewModel::setMonochromeIcons
+                            )
+                        }
+                    }
+                    Hairline()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -402,18 +573,30 @@ fun StudentLauncherScreen(
                                 color = P.ink
                             )
                             Text(
-                                text = "Keep distracting apps out of sight in the drawer",
+                                text = if (state.strictHideLocked) {
+                                    "Locked ON while focus rules are active"
+                                } else {
+                                    "Apps vanish when blocked and return on unlock"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = P.muted
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         FocusToggle(
-                            checked = state.prefs.hideBlockedInDrawer,
-                            onCheckedChange = viewModel::setHideBlockedInDrawer
+                            checked = state.strictHideLocked || state.prefs.hideBlockedInDrawer,
+                            onCheckedChange = { newVal ->
+                                if (!state.strictHideLocked || newVal) {
+                                    viewModel.setHideBlockedInDrawer(newVal)
+                                }
+                            }
                         )
                     }
                     Hairline()
+                    DialogActionRow(text = "Refresh 25m location now", accent = true) {
+                        viewModel.refreshLocationNow()
+                        showLauncherSettings = false
+                    }
                     DialogActionRow(text = "Edit today's focus goal") {
                         showLauncherSettings = false
                         showGoalDialog = true
@@ -451,23 +634,26 @@ private fun MinimalHomeContent(
     timeText: String,
     dateText: String,
     examCountdownText: String?,
+    pomodoroCountdownText: String?,
     onClockClick: () -> Unit,
     onGoalClick: () -> Unit,
     onFocusBadgeClick: () -> Unit,
-    onQuickFocusClick: () -> Unit,
+    onStudyClick: () -> Unit,
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
-    val statusLabel = when {
-        state.quickFocusRemainingMin > 0 -> "DEEP FOCUS · ${state.quickFocusRemainingMin}M"
-        state.allowlistActive -> "STUDY ROOM"
-        state.activeRuleCount > 0 -> "PROTECTED · ${state.activeRuleCount}"
-        else -> "FOCUS LOCK"
+    val statusLabel = state.activeStatusLabel ?: "FOCUS LOCK"
+    val statusActive = state.activeStatusLabel != null
+
+    val studyActionLabel = when (state.pomodoroState.phase) {
+        PomodoroPhase.STUDY -> pomodoroCountdownText ?: "Study"
+        PomodoroPhase.BREAK -> "Break ${pomodoroCountdownText ?: ""}".trim()
+        PomodoroPhase.IDLE -> if (state.quickFocusRemainingMin > 0) "${state.quickFocusRemainingMin}m left" else "Study"
     }
-    val statusActive = state.quickFocusRemainingMin > 0 || state.allowlistActive || state.activeRuleCount > 0
+    val studyActionActive = state.pomodoroState.phase != PomodoroPhase.IDLE || state.quickFocusRemainingMin > 0
 
     Column(
         modifier = Modifier
@@ -487,7 +673,7 @@ private fun MinimalHomeContent(
             .padding(horizontal = 28.dp)
             .padding(top = 18.dp, bottom = 22.dp)
     ) {
-        // Top whisper bar: live status + streak / dashboard trigger
+        // Top whisper bar: live context + streak / dashboard trigger
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -512,32 +698,20 @@ private fun MinimalHomeContent(
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (state.streakDays > 0) {
-                Text(
-                    text = "${state.streakDays}d streak",
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    color = P.muted,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onFocusBadgeClick)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            } else {
-                Text(
-                    text = "Dashboard",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = P.muted,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onFocusBadgeClick)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
+            Text(
+                text = if (state.streakDays > 0) "${state.streakDays}d streak" else "Dashboard",
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                color = P.muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onFocusBadgeClick)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
         }
 
-        Spacer(Modifier.height(38.dp))
+        Spacer(Modifier.height(34.dp))
 
-        // Crisp minimalist clock & date
+        // Crisp minimalist clock, date, exam countdown & today's study total
         Column(
             modifier = Modifier.clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -575,9 +749,17 @@ private fun MinimalHomeContent(
                     )
                 }
             }
+            if (state.todayStudyMinutes > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Today: ${StudentLauncherHelper.formatStudyTotal(state.todayStudyMinutes)} studied",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = P.accentDeep
+                )
+            }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
 
         // Single calm daily study intention
         val goalText = state.prefs.dailyStudyGoal.ifBlank { "Tap to set today's focus goal" }
@@ -597,20 +779,27 @@ private fun MinimalHomeContent(
 
         Spacer(Modifier.weight(1f))
 
-        // Text-only pinned study apps list (Olauncher / Niagara aesthetic)
+        // Dynamic text-only pinned study apps list (blocked apps vanish automatically & return on unlock)
         if (state.allowlistActive) {
             Eyebrow(
                 text = "ALLOWED FOR STUDY",
                 color = P.accentDeep
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier.animateContentSize(animationSpec = tween(220)),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             if (state.homeApps.isEmpty() && !state.isLoading) {
                 Text(
-                    text = "Swipe up to pin study apps",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal),
+                    text = if (state.hiddenBlockedCount > 0) {
+                        "Pinned apps hidden right now — swipe up for study apps"
+                    } else {
+                        "Swipe up to pin study apps"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                     color = P.mutedLight,
                     modifier = Modifier
                         .clickable(onClick = onOpenDrawer)
@@ -637,18 +826,11 @@ private fun MinimalHomeContent(
                                 fontWeight = FontWeight.Normal,
                                 letterSpacing = (-0.5).sp
                             ),
-                            color = if (app.isBlocked) P.mutedLight else P.ink,
+                            color = P.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (app.isBlocked) {
-                            Text(
-                                text = "locked",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = P.mutedLight
-                            )
-                        }
                     }
                 }
             }
@@ -667,9 +849,9 @@ private fun MinimalHomeContent(
             QuietActionText(text = "Phone", onClick = onPhoneClick)
             QuietActionText(text = "Camera", onClick = onCameraClick)
             QuietActionText(
-                text = if (state.quickFocusRemainingMin > 0) "${state.quickFocusRemainingMin}m left" else "Focus",
-                accent = state.quickFocusRemainingMin > 0,
-                onClick = onQuickFocusClick
+                text = studyActionLabel,
+                accent = studyActionActive,
+                onClick = onStudyClick
             )
             QuietActionText(text = "Apps ↑", onClick = onOpenDrawer)
         }
@@ -723,7 +905,7 @@ private fun MinimalDrawerContent(
 
         Spacer(Modifier.height(14.dp))
 
-        // Ultra-clean borderless search bar (press Enter to open single match immediately!)
+        // Ultra-clean borderless search bar (press Enter to open first visible unblocked match)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -816,21 +998,22 @@ private fun MinimalDrawerContent(
                 }
             }
 
-            if (state.hiddenBlockedCount > 0) {
-                item(key = "hidden_footer") {
-                    Spacer(Modifier.height(18.dp))
-                    Hairline()
-                    Spacer(Modifier.height(12.dp))
+            if (state.drawerApps.isEmpty() && state.queryMatchedHidden) {
+                item(key = "hidden_search_notice") {
+                    Spacer(Modifier.height(28.dp))
                     Text(
-                        text = if (state.hiddenBlockedCount == 1) {
-                            "1 distracting app hidden while focusing"
-                        } else {
-                            "${state.hiddenBlockedCount} distracting apps hidden while focusing"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = P.muted,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                        text = "Hidden right now — unlocks by location or schedule.",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = P.inkSoft
                     )
+                    state.unlockHint?.let { hint ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = P.muted
+                        )
+                    }
                 }
             } else if (state.drawerApps.isEmpty() && !state.isLoading) {
                 item(key = "empty_search") {
@@ -839,6 +1022,22 @@ private fun MinimalDrawerContent(
                         text = "No matching apps",
                         style = MaterialTheme.typography.bodyMedium,
                         color = P.muted
+                    )
+                }
+            }
+
+            if (state.hiddenBlockedCount > 0) {
+                item(key = "hidden_footer") {
+                    Spacer(Modifier.height(18.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
+                    val countWord = if (state.hiddenBlockedCount == 1) "1 app hidden" else "${state.hiddenBlockedCount} apps hidden"
+                    val hintSuffix = state.unlockHint?.let { " · $it" }.orEmpty()
+                    Text(
+                        text = "$countWord$hintSuffix",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = P.muted,
+                        modifier = Modifier.padding(horizontal = 2.dp)
                     )
                 }
             }

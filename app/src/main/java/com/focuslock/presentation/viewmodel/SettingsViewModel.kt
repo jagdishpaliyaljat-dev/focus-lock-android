@@ -54,6 +54,13 @@ class SettingsViewModel @Inject constructor(
 
     fun setLauncherHideBlocked(hide: Boolean) {
         viewModelScope.launch {
+            if (!hide) {
+                val settings = settingsRepository.getSettingsSync()
+                if (blockingStateStore.isStudyOrFocusActive() || !PolicyGuard.canModifySettings(settings)) {
+                    _message.value = "Blocked apps stay hidden during active focus rules and outside your unlock window (${settings.getUnlockWindowDisplay()})."
+                    return@launch
+                }
+            }
             securityStateStore.setLauncherHideBlocked(hide)
             _message.value = if (hide) "Distracting apps hidden in Student Launcher." else "Blocked apps shown as locked in Student Launcher."
         }
