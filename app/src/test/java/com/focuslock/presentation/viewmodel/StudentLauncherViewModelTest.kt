@@ -93,7 +93,7 @@ class StudentLauncherViewModelTest {
         every { usageLimitChecker.isLimitExceeded(any(), any()) } returns false
 
         val appLaunchTracker = mockk<AppLaunchTracker>()
-        every { appLaunchTracker.getAllTodayCounts() } returns emptyMap()
+        every { appLaunchTracker.getAllTodayCounts(any()) } returns emptyMap()
 
         val locationStateRefresher = mockk<LocationStateRefresher>(relaxed = true)
 
