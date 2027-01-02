@@ -59,6 +59,9 @@ class FilteringVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
+    private val reconfiguring = AtomicBoolean(false)
+    @Volatile private var zeroInternetMode: Boolean = false
+    @Volatile private var tunnelIsOffline: Boolean = false
     private var readerThread: Thread? = null
     private var executor: ExecutorService = Executors.newFixedThreadPool(WORKER_THREADS)
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -91,13 +94,21 @@ class FilteringVpnService : VpnService() {
             stopVpn()
             return START_NOT_STICKY
         }
+        if (intent?.hasExtra(EXTRA_OFFLINE_MODE) == true) {
+            zeroInternetMode = intent.getBooleanExtra(EXTRA_OFFLINE_MODE, false)
+        }
         if (!startForegroundSafe()) {
             _isRunning.value = false
             _lastError.value = "Could not start VPN foreground service on this device."
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (running.get()) return START_STICKY
+        if (running.get()) {
+            if (intent?.action == ACTION_REFRESH && zeroInternetMode != tunnelIsOffline) {
+                reconfigureTunnel(zeroInternetMode)
+            }
+            return START_STICKY
+        }
         startVpn()
         return START_STICKY
     }
@@ -130,6 +141,75 @@ class FilteringVpnService : VpnService() {
         }.getOrDefault(false)
     }
 
+    private fun establishTunnel(offlineMode: Boolean): ParcelFileDescriptor? {
+        val builder = Builder()
+            .setSession(if (offlineMode) "Focus Lock Offline" else "Focus Lock Filter")
+            .addAddress("10.0.0.2", 24)
+            .addDnsServer(VPN_DNS)
+            .setBlocking(true)
+
+        if (offlineMode) {
+            // Full default routes blackhole all outbound IPv4/IPv6 traffic so cached DNS
+            // and direct IP connections cannot bypass Zero-Internet study mode.
+            builder.addRoute("0.0.0.0", 0)
+            runCatching { builder.addAddress("fd00::2", 128) }
+            runCatching { builder.addRoute("::", 0) }
+        } else {
+            builder.addRoute(VPN_DNS, 32)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+        // Keep Focus Lock's own sockets outside the tunnel to avoid self-loops on strict OEM ROMs.
+        runCatching { builder.addDisallowedApplication(packageName) }
+
+        return runCatching { builder.establish() }
+            .onFailure { Timber.e(it, "Exception establishing VPN interface (offline=$offlineMode)") }
+            .getOrNull()
+    }
+
+    @Synchronized
+    private fun reconfigureTunnel(offlineMode: Boolean) {
+        if (!running.get() || offlineMode == tunnelIsOffline) return
+        if (!reconfiguring.compareAndSet(false, true)) return
+        try {
+            val newFd = establishTunnel(offlineMode)
+            if (newFd == null) {
+                Timber.w("Failed to reconfigure VPN tunnel to offline=$offlineMode")
+                return
+            }
+            val oldFd = vpnInterface
+            val oldReader = readerThread
+            vpnInterface = newFd
+            tunnelIsOffline = offlineMode
+            zeroInternetMode = offlineMode
+            _zeroInternetActive.value = offlineMode
+            dnsCache.clear()
+            runCatching { oldFd?.close() }
+            runCatching { oldReader?.interrupt() }
+            updateNotification(offlineMode = offlineMode, downloadWindowOpen = false)
+            startReaderLoop(newFd)
+            Timber.i("FilteringVpnService tunnel switched to offline=$offlineMode")
+        } finally {
+            reconfiguring.set(false)
+        }
+    }
+
+    private fun startReaderLoop(fd: ParcelFileDescriptor): Boolean {
+        return runCatching {
+            val t = Thread({ runLoop(fd) }, "focuslock-vpn-reader").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY + 1
+            }
+            readerThread = t
+            t.start()
+            true
+        }.onFailure {
+            Timber.e(it, "Failed to start VPN reader thread")
+        }.getOrDefault(false)
+    }
+
     private fun startVpn() {
         if (executor.isShutdown || executor.isTerminated) {
             executor = Executors.newFixedThreadPool(WORKER_THREADS)
@@ -139,25 +219,12 @@ class FilteringVpnService : VpnService() {
         }
         _lastError.value = null
 
-        val builder = Builder()
-            .setSession("Focus Lock Filter")
-            .addAddress("10.0.0.2", 24)
-            .addDnsServer(VPN_DNS)
-            .addRoute(VPN_DNS, 32)
-            .setBlocking(true)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setMetered(false)
-        }
-        // Keep Focus Lock's own sockets outside the tunnel to avoid self-loops on strict OEM ROMs.
-        runCatching { builder.addDisallowedApplication(packageName) }
-
-        val fd = runCatching { builder.establish() }
-            .onFailure { Timber.e(it, "Exception establishing VPN interface") }
-            .getOrNull()
+        val initialOffline = zeroInternetMode
+        val fd = establishTunnel(initialOffline)
         if (fd == null) {
             Timber.e("Failed to establish VPN")
             _isRunning.value = false
+            _zeroInternetActive.value = false
             _lastError.value = "VPN could not start. Check that no other VPN is active and allow Focus Lock VPN."
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
@@ -165,9 +232,12 @@ class FilteringVpnService : VpnService() {
         }
 
         vpnInterface = fd
+        tunnelIsOffline = initialOffline
+        _zeroInternetActive.value = initialOffline
         running.set(true)
         _isRunning.value = true
-        Timber.i("FilteringVpnService started")
+        updateNotification(offlineMode = initialOffline, downloadWindowOpen = false)
+        Timber.i("FilteringVpnService started (offline=$initialOffline)")
 
         // Load baseline adult list and reactively keep rule domains + keywords + website allowlist in sync.
         // Only invalidate DNS cache when blocking rules actually change (not on unrelated pref/timer ticks).
@@ -190,6 +260,8 @@ class FilteringVpnService : VpnService() {
         }
         scope.launch {
             var lastAllowlist: Pair<Boolean, Set<String>>? = null
+            var lastOffline: Boolean? = null
+            var lastDownloadOpen: Boolean? = null
             runCatching {
                 securityStateStore.focusModePrefsFlow.collectLatest { prefs ->
                     val sig = prefs.websiteAllowlistEnabled to prefs.allowedWebsites
@@ -201,24 +273,26 @@ class FilteringVpnService : VpnService() {
                         )
                         dnsCache.clear()
                     }
+                    val nowEpoch = System.currentTimeMillis()
+                    val wantOffline = prefs.isZeroInternetBlockingNow(nowEpoch)
+                    val downloadOpen = prefs.offlineState.zeroInternetEnabled && !wantOffline
+                    if (lastOffline != wantOffline) {
+                        lastOffline = wantOffline
+                        zeroInternetMode = wantOffline
+                        if (wantOffline != tunnelIsOffline) {
+                            reconfigureTunnel(wantOffline)
+                        }
+                    }
+                    if (lastDownloadOpen != downloadOpen) {
+                        lastDownloadOpen = downloadOpen
+                        updateNotification(offlineMode = wantOffline, downloadWindowOpen = downloadOpen)
+                    }
                 }
-            }.onFailure { Timber.w(it, "VPN website allowlist collector failed") }
+            }.onFailure { Timber.w(it, "VPN website allowlist/offline collector failed") }
         }
 
         // Dedicated reader thread so upstream DNS timeouts never starve tunnel packet reads.
-        val startedLoop = runCatching {
-            val t = Thread({ runLoop(fd) }, "focuslock-vpn-reader").apply {
-                isDaemon = true
-                priority = Thread.NORM_PRIORITY + 1
-            }
-            readerThread = t
-            t.start()
-            true
-        }.onFailure {
-            Timber.e(it, "Failed to start VPN reader thread")
-        }.getOrDefault(false)
-
-        if (!startedLoop) {
+        if (!startReaderLoop(fd)) {
             stopVpn()
         }
     }
@@ -276,6 +350,17 @@ class FilteringVpnService : VpnService() {
         if (dnsLength <= 0) return
 
         val dnsPayload = packet.copyOfRange(dnsOffset, length)
+
+        if (zeroInternetMode) {
+            // Immediately reply NXDOMAIN without touching upstream DNS so offline apps fail fast.
+            val nx = DnsPacket.buildNxDomainResponse(dnsPayload, dnsLength) ?: return
+            val responsePacket = buildUdpResponse(dstIp, srcIp, dstPort, srcPort, nx)
+            synchronized(output) {
+                runCatching { output.write(responsePacket) }
+            }
+            return
+        }
+
         val query = DnsPacket.parseQuery(dnsPayload, dnsLength)
         val host = query?.name
 
@@ -438,24 +523,42 @@ class FilteringVpnService : VpnService() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(
+        offlineMode: Boolean = zeroInternetMode,
+        downloadWindowOpen: Boolean = false
+    ): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this, 2, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val text = when {
+            offlineMode -> "Zero-Internet mode active — offline study"
+            downloadWindowOpen -> "Download allowance open — auto-cuts when timer ends"
+            else -> "Website & adult DNS shield is active"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Website & adult DNS shield is active")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
             .build()
     }
 
+    private fun updateNotification(offlineMode: Boolean, downloadWindowOpen: Boolean) {
+        if (!running.get()) return
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            manager.notify(NOTIFICATION_ID, buildNotification(offlineMode, downloadWindowOpen))
+        }
+    }
+
     private fun stopVpn() {
         val wasRunning = running.getAndSet(false)
         _isRunning.value = false
+        _zeroInternetActive.value = false
+        tunnelIsOffline = false
         runCatching { vpnInterface?.close() }
         vpnInterface = null
         runCatching { readerThread?.interrupt() }
@@ -483,6 +586,8 @@ class FilteringVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.focuslock.action.STOP_VPN"
+        const val ACTION_REFRESH = "com.focuslock.action.REFRESH_VPN"
+        const val EXTRA_OFFLINE_MODE = "com.focuslock.extra.OFFLINE_MODE"
         const val CHANNEL_ID = "focus_lock_vpn"
         const val NOTIFICATION_ID = 1003
         private const val VPN_DNS = "10.0.0.1"
@@ -504,6 +609,9 @@ class FilteringVpnService : VpnService() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private val _zeroInternetActive = MutableStateFlow(false)
+        val zeroInternetActive: StateFlow<Boolean> = _zeroInternetActive.asStateFlow()
+
         private val _lastError = MutableStateFlow<String?>(null)
         val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
@@ -513,15 +621,31 @@ class FilteringVpnService : VpnService() {
             _lastError.value = null
         }
 
-        fun start(context: Context) {
+        fun start(context: Context, offlineMode: Boolean? = null) {
             _lastError.value = null
             runCatching {
-                val intent = Intent(context, FilteringVpnService::class.java)
+                val intent = Intent(context, FilteringVpnService::class.java).apply {
+                    if (offlineMode != null) putExtra(EXTRA_OFFLINE_MODE, offlineMode)
+                }
                 ContextCompat.startForegroundService(context, intent)
             }.onFailure {
                 _lastError.value = "Could not start VPN service: ${it.message ?: "restricted by system"}"
                 Timber.w(it, "Could not start FilteringVpnService")
             }
+        }
+
+        fun refreshMode(context: Context, offlineMode: Boolean) {
+            runCatching {
+                val intent = Intent(context, FilteringVpnService::class.java).apply {
+                    action = ACTION_REFRESH
+                    putExtra(EXTRA_OFFLINE_MODE, offlineMode)
+                }
+                if (_isRunning.value) {
+                    context.startService(intent)
+                } else if (offlineMode && prepareIntent(context) == null) {
+                    ContextCompat.startForegroundService(context, intent)
+                }
+            }.onFailure { Timber.w(it, "Could not refresh FilteringVpnService mode") }
         }
 
         fun stop(context: Context) {

@@ -86,6 +86,7 @@ fun IosHomeContent(
     onPhoneClick: () -> Unit,
     onCameraClick: () -> Unit,
     onOpenDrawer: () -> Unit,
+    onOpenStudyDashboard: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
@@ -417,6 +418,31 @@ fun IosHomeContent(
             }
 
             Spacer(Modifier.weight(1f))
+
+            // Subtle iOS page dots hinting at Swipe-Right Study Dashboard
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenStudyDashboard)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(palette.ink.copy(alpha = 0.25f))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(palette.ink.copy(alpha = 0.85f))
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             // 6. iOS Spotlight Search Pill
             IosSpotlightPill(

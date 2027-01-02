@@ -65,6 +65,23 @@ class StudentLauncherHelperTest {
     }
 
     @Test
+    fun summarizeTodayBySubjectGroupsAndSortsDescending() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val today = LocalDate.of(2027, 1, 2)
+        val todayMs = today.atTime(9, 30).atZone(zone).toInstant().toEpochMilli()
+        val yesterdayMs = today.minusDays(1).atTime(22, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val records = listOf(
+            StudySessionRecord("Physics", 40, todayMs),
+            StudySessionRecord("Maths", 90, todayMs + 1_000L),
+            StudySessionRecord("Physics", 35, todayMs + 2_000L),
+            StudySessionRecord("Chemistry", 60, yesterdayMs)
+        )
+        val summary = StudentLauncherHelper.summarizeTodayBySubject(records, today = today, zoneId = zone)
+        assertEquals(listOf("Maths" to 90, "Physics" to 75), summary)
+    }
+
+    @Test
     fun examCountdownFormatsFutureTodayTomorrowPastAndInvalidDates() {
         val today = LocalDate.of(2027, 1, 1)
         assertNull(StudentLauncherHelper.computeDaysUntilExam("", today))

@@ -8,6 +8,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.focuslock.service.blocking.BrowserUrlBlocker
+import com.focuslock.service.study.MockTestEngine
+import com.focuslock.service.study.MockTestState
+import com.focuslock.service.study.OfflineDownloadPolicy
+import com.focuslock.service.study.OfflineDownloadState
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -56,6 +60,8 @@ private val KEY_BEDTIME_END_MIN = intPreferencesKey("bedtime_end_minute")
 private val KEY_EXAM_LOCK_UNTIL_EPOCH = longPreferencesKey("exam_lock_until_epoch_ms")
 private val KEY_POMODORO_STATE_JSON = stringPreferencesKey("pomodoro_state_json")
 private val KEY_STUDY_SESSIONS_JSON = stringPreferencesKey("study_sessions_json")
+private val KEY_OFFLINE_STATE_JSON = stringPreferencesKey("offline_download_state_json")
+private val KEY_MOCK_TEST_STATE_JSON = stringPreferencesKey("mock_test_state_json")
 
 private val KEY_LAUNCHER_PINNED_JSON = stringPreferencesKey("student_launcher_pinned_json")
 private val KEY_LAUNCHER_HIDE_BLOCKED = booleanPreferencesKey("student_launcher_hide_blocked")
@@ -117,6 +123,81 @@ private data class StoredPomodoroState(
     }
 }
 
+@Serializable
+private data class StoredOfflineDownloadState(
+    val zeroInternetEnabled: Boolean = false,
+    val dailyAllowanceMinutes: Int = OfflineDownloadPolicy.DEFAULT_DAILY_ALLOWANCE_MIN,
+    val usedAllowanceSecondsToday: Int = 0,
+    val usedAllowanceDayKey: String = "",
+    val allowanceActiveUntilEpochMs: Long = 0L,
+    val allowanceStartedAtEpochMs: Long = 0L
+) {
+    fun toDomain(): OfflineDownloadState = OfflineDownloadState(
+        zeroInternetEnabled = zeroInternetEnabled,
+        dailyAllowanceMinutes = dailyAllowanceMinutes.coerceIn(
+            OfflineDownloadPolicy.MIN_DAILY_ALLOWANCE_MIN,
+            OfflineDownloadPolicy.MAX_DAILY_ALLOWANCE_MIN
+        ),
+        usedAllowanceSecondsToday = usedAllowanceSecondsToday.coerceAtLeast(0),
+        usedAllowanceDayKey = usedAllowanceDayKey,
+        allowanceActiveUntilEpochMs = allowanceActiveUntilEpochMs,
+        allowanceStartedAtEpochMs = allowanceStartedAtEpochMs
+    )
+
+    companion object {
+        fun fromDomain(state: OfflineDownloadState): StoredOfflineDownloadState = StoredOfflineDownloadState(
+            zeroInternetEnabled = state.zeroInternetEnabled,
+            dailyAllowanceMinutes = state.dailyAllowanceMinutes,
+            usedAllowanceSecondsToday = state.usedAllowanceSecondsToday,
+            usedAllowanceDayKey = state.usedAllowanceDayKey,
+            allowanceActiveUntilEpochMs = state.allowanceActiveUntilEpochMs,
+            allowanceStartedAtEpochMs = state.allowanceStartedAtEpochMs
+        )
+    }
+}
+
+@Serializable
+private data class StoredMockTestState(
+    val active: Boolean = false,
+    val examLabel: String = "JEE Main",
+    val durationMinutes: Int = 180,
+    val startedAtEpochMs: Long = 0L,
+    val endsAtEpochMs: Long = 0L,
+    val forceOffline: Boolean = true,
+    val strictDnd: Boolean = true,
+    val allowCalculator: Boolean = false,
+    val exitAttempts: Int = 0
+) {
+    fun toDomain(): MockTestState = MockTestState(
+        active = active,
+        examLabel = examLabel,
+        durationMinutes = durationMinutes.coerceIn(
+            MockTestEngine.MIN_DURATION_MIN,
+            MockTestEngine.MAX_DURATION_MIN
+        ),
+        startedAtEpochMs = startedAtEpochMs,
+        endsAtEpochMs = endsAtEpochMs,
+        forceOffline = forceOffline,
+        strictDnd = strictDnd,
+        allowCalculator = allowCalculator,
+        exitAttempts = exitAttempts.coerceAtLeast(0)
+    )
+
+    companion object {
+        fun fromDomain(state: MockTestState): StoredMockTestState = StoredMockTestState(
+            active = state.active,
+            examLabel = state.examLabel,
+            durationMinutes = state.durationMinutes,
+            startedAtEpochMs = state.startedAtEpochMs,
+            endsAtEpochMs = state.endsAtEpochMs,
+            forceOffline = state.forceOffline,
+            strictDnd = state.strictDnd,
+            allowCalculator = state.allowCalculator,
+            exitAttempts = state.exitAttempts
+        )
+    }
+}
+
 data class FocusModePrefs(
     val shortFormBlockerEnabled: Boolean = true,
     val notificationShieldEnabled: Boolean = true,
@@ -136,7 +217,9 @@ data class FocusModePrefs(
     val bedtimeStartMinute: Int = SecurityStateStore.DEFAULT_BEDTIME_START_MIN,
     val bedtimeEndMinute: Int = SecurityStateStore.DEFAULT_BEDTIME_END_MIN,
     val examLockUntilEpochMs: Long = 0L,
-    val pomodoroState: PomodoroState = PomodoroState()
+    val pomodoroState: PomodoroState = PomodoroState(),
+    val offlineState: OfflineDownloadState = OfflineDownloadState(),
+    val mockTestState: MockTestState = MockTestState()
 ) {
     fun isQuickFocusActive(nowElapsed: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         val remaining = quickFocusUntilElapsed - nowElapsed
@@ -164,6 +247,16 @@ data class FocusModePrefs(
 
     fun isPomodoroBreakActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
         pomodoroState.phase == PomodoroPhase.BREAK && nowEpochMs < pomodoroState.phaseEndsAtEpochMs
+
+    fun isMockTestActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        MockTestEngine.isRunning(mockTestState, nowEpochMs)
+
+    fun isZeroInternetBlockingNow(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        OfflineDownloadPolicy.shouldBlockAllInternet(
+            state = offlineState,
+            mockTestForceOffline = isMockTestActive(nowEpochMs) && mockTestState.forceOffline,
+            nowEpochMs = nowEpochMs
+        )
 }
 
 data class UninstallProtectionState(
@@ -274,6 +367,20 @@ class SecurityStateStore @Inject constructor(
             runCatching { json.decodeFromString<StoredPomodoroState>(rawPomo).toDomain() }
                 .getOrDefault(PomodoroState())
         }
+        val rawOffline = prefs[KEY_OFFLINE_STATE_JSON]
+        val offlineState = if (rawOffline.isNullOrBlank()) {
+            OfflineDownloadState()
+        } else {
+            runCatching { json.decodeFromString<StoredOfflineDownloadState>(rawOffline).toDomain() }
+                .getOrDefault(OfflineDownloadState())
+        }
+        val rawMock = prefs[KEY_MOCK_TEST_STATE_JSON]
+        val mockTestState = if (rawMock.isNullOrBlank()) {
+            MockTestState()
+        } else {
+            runCatching { json.decodeFromString<StoredMockTestState>(rawMock).toDomain() }
+                .getOrDefault(MockTestState())
+        }
         FocusModePrefs(
             shortFormBlockerEnabled = prefs[KEY_SHORT_FORM_BLOCKER] ?: true,
             notificationShieldEnabled = prefs[KEY_NOTIFICATION_SHIELD] ?: true,
@@ -293,7 +400,9 @@ class SecurityStateStore @Inject constructor(
             bedtimeStartMinute = (prefs[KEY_BEDTIME_START_MIN] ?: DEFAULT_BEDTIME_START_MIN).coerceIn(0, 1439),
             bedtimeEndMinute = (prefs[KEY_BEDTIME_END_MIN] ?: DEFAULT_BEDTIME_END_MIN).coerceIn(0, 1439),
             examLockUntilEpochMs = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L,
-            pomodoroState = pomoState
+            pomodoroState = pomoState,
+            offlineState = offlineState,
+            mockTestState = mockTestState
         )
     }.distinctUntilChanged()
 
@@ -391,6 +500,167 @@ class SecurityStateStore @Inject constructor(
         context.securityDataStore.edit {
             it[KEY_POMODORO_STATE_JSON] = json.encodeToString(dto)
         }
+    }
+
+    suspend fun setZeroInternetEnabled(enabled: Boolean, nowEpochMs: Long = System.currentTimeMillis()) {
+        context.securityDataStore.edit { prefs ->
+            val current = decodeOfflineState(prefs[KEY_OFFLINE_STATE_JSON])
+            val normalized = OfflineDownloadPolicy.normalize(current, OfflineDownloadPolicy.dayKey(nowEpochMs), nowEpochMs)
+            val settled = if (!enabled && OfflineDownloadPolicy.isAllowanceWindowActive(normalized, nowEpochMs)) {
+                OfflineDownloadPolicy.stopAllowanceWindow(normalized, OfflineDownloadPolicy.dayKey(nowEpochMs), nowEpochMs)
+            } else {
+                normalized
+            }
+            val next = settled.copy(zeroInternetEnabled = enabled)
+            prefs[KEY_OFFLINE_STATE_JSON] = json.encodeToString(StoredOfflineDownloadState.fromDomain(next))
+        }
+    }
+
+    suspend fun setOfflineDailyAllowanceMinutes(minutes: Int, nowEpochMs: Long = System.currentTimeMillis()) {
+        val safe = minutes.coerceIn(
+            OfflineDownloadPolicy.MIN_DAILY_ALLOWANCE_MIN,
+            OfflineDownloadPolicy.MAX_DAILY_ALLOWANCE_MIN
+        )
+        context.securityDataStore.edit { prefs ->
+            val current = decodeOfflineState(prefs[KEY_OFFLINE_STATE_JSON])
+            val normalized = OfflineDownloadPolicy.normalize(current, OfflineDownloadPolicy.dayKey(nowEpochMs), nowEpochMs)
+            val next = normalized.copy(dailyAllowanceMinutes = safe)
+            prefs[KEY_OFFLINE_STATE_JSON] = json.encodeToString(StoredOfflineDownloadState.fromDomain(next))
+        }
+    }
+
+    suspend fun startOfflineDownloadWindow(requestedMinutes: Int, nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        var started = false
+        context.securityDataStore.edit { prefs ->
+            val current = decodeOfflineState(prefs[KEY_OFFLINE_STATE_JSON])
+            val next = OfflineDownloadPolicy.startAllowanceWindow(
+                state = current,
+                requestedMinutes = requestedMinutes,
+                todayKey = OfflineDownloadPolicy.dayKey(nowEpochMs),
+                nowEpochMs = nowEpochMs
+            )
+            if (next != null) {
+                prefs[KEY_OFFLINE_STATE_JSON] = json.encodeToString(StoredOfflineDownloadState.fromDomain(next))
+                started = true
+            }
+        }
+        return started
+    }
+
+    suspend fun stopOfflineDownloadWindow(nowEpochMs: Long = System.currentTimeMillis()) {
+        context.securityDataStore.edit { prefs ->
+            val current = decodeOfflineState(prefs[KEY_OFFLINE_STATE_JSON])
+            val next = OfflineDownloadPolicy.stopAllowanceWindow(
+                state = current,
+                todayKey = OfflineDownloadPolicy.dayKey(nowEpochMs),
+                nowEpochMs = nowEpochMs
+            )
+            prefs[KEY_OFFLINE_STATE_JSON] = json.encodeToString(StoredOfflineDownloadState.fromDomain(next))
+        }
+    }
+
+    suspend fun syncOfflineStateIfDue(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        var changed = false
+        context.securityDataStore.edit { prefs ->
+            val current = decodeOfflineState(prefs[KEY_OFFLINE_STATE_JSON])
+            val next = OfflineDownloadPolicy.normalize(current, OfflineDownloadPolicy.dayKey(nowEpochMs), nowEpochMs)
+            if (next != current) {
+                prefs[KEY_OFFLINE_STATE_JSON] = json.encodeToString(StoredOfflineDownloadState.fromDomain(next))
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    suspend fun startMockTest(
+        examLabel: String,
+        durationMinutes: Int,
+        forceOffline: Boolean = true,
+        strictDnd: Boolean = true,
+        allowCalculator: Boolean = false,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): MockTestState {
+        val started = MockTestEngine.startMock(
+            examLabel = examLabel,
+            durationMinutes = durationMinutes,
+            forceOffline = forceOffline,
+            strictDnd = strictDnd,
+            allowCalculator = allowCalculator,
+            nowEpochMs = nowEpochMs
+        )
+        context.securityDataStore.edit { prefs ->
+            prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(started))
+        }
+        return started
+    }
+
+    suspend fun recordMockExitAttempt() {
+        context.securityDataStore.edit { prefs ->
+            val current = decodeMockTestState(prefs[KEY_MOCK_TEST_STATE_JSON])
+            val next = MockTestEngine.recordExitAttempt(current)
+            if (next != current) {
+                prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(next))
+            }
+        }
+    }
+
+    suspend fun finishMockTest(recordMinutes: Boolean = true, nowEpochMs: Long = System.currentTimeMillis()): Int {
+        var recordedMinutes = 0
+        var examLabel = "Mock Test"
+        context.securityDataStore.edit { prefs ->
+            val current = decodeMockTestState(prefs[KEY_MOCK_TEST_STATE_JSON])
+            examLabel = current.examLabel
+            if (recordMinutes && current.active) {
+                recordedMinutes = MockTestEngine.elapsedMinutes(current, nowEpochMs)
+            }
+            val cleared = MockTestState(
+                active = false,
+                examLabel = current.examLabel,
+                durationMinutes = current.durationMinutes,
+                forceOffline = current.forceOffline,
+                strictDnd = current.strictDnd,
+                allowCalculator = current.allowCalculator,
+                exitAttempts = current.exitAttempts
+            )
+            prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(cleared))
+        }
+        if (recordMinutes && recordedMinutes >= 1) {
+            recordStudySession("Mock Test · $examLabel", recordedMinutes, nowEpochMs)
+        }
+        return recordedMinutes
+    }
+
+    suspend fun completeMockTestIfDue(nowEpochMs: Long = System.currentTimeMillis()): Pair<Boolean, Int?> {
+        var completed = false
+        var mins: Int? = null
+        var examLabel = "Mock Test"
+        context.securityDataStore.edit { prefs ->
+            val current = decodeMockTestState(prefs[KEY_MOCK_TEST_STATE_JSON])
+            examLabel = current.examLabel
+            val (next, doneMins) = MockTestEngine.completeIfDue(current, nowEpochMs)
+            if (next != current) {
+                prefs[KEY_MOCK_TEST_STATE_JSON] = json.encodeToString(StoredMockTestState.fromDomain(next))
+                completed = true
+                mins = doneMins
+            }
+        }
+        val doneMins = mins
+        if (completed && doneMins != null && doneMins >= 1) {
+            recordStudySession("Mock Test · $examLabel", doneMins, nowEpochMs)
+        }
+        return completed to mins
+    }
+
+    private fun decodeOfflineState(raw: String?): OfflineDownloadState {
+        if (raw.isNullOrBlank()) return OfflineDownloadState()
+        return runCatching { json.decodeFromString<StoredOfflineDownloadState>(raw).toDomain() }
+            .getOrDefault(OfflineDownloadState())
+    }
+
+    private fun decodeMockTestState(raw: String?): MockTestState {
+        if (raw.isNullOrBlank()) return MockTestState()
+        return runCatching { json.decodeFromString<StoredMockTestState>(raw).toDomain() }
+            .getOrDefault(MockTestState())
     }
 
     suspend fun recordStudySession(

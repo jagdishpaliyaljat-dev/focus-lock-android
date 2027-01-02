@@ -140,10 +140,14 @@ class BlockingStateStore @Inject constructor(
         val prevBreak = pomodoroBreakActiveNow
         val prevQuickFocus = lastQuickFocusActive
         val prevExamLock = lastExamLockActive
+        val prevMockTest = mockTestActiveNow
+        val prevOffline = offlineBlockingNow
 
         bedtimeActiveNow = _focusModePrefs.isBedtimeActive(nowEpoch)
         pomodoroBreakActiveNow = _focusModePrefs.isPomodoroBreakActive(nowEpoch)
         val examLockActiveNow = _focusModePrefs.isExamLockActive(nowEpoch)
+        mockTestActiveNow = _focusModePrefs.isMockTestActive(nowEpoch)
+        offlineBlockingNow = _focusModePrefs.isZeroInternetBlockingNow(nowEpoch)
 
         val quickFocusActive = _focusModePrefs.isQuickFocusActive(nowElapsed) ||
             _focusModePrefs.isPomodoroStudyActive(nowEpoch)
@@ -197,6 +201,8 @@ class BlockingStateStore @Inject constructor(
             quickFocusRemainingMin = _quickFocusRemainingMin.value,
             quickFocusActive = quickFocusActive,
             examLockActive = examLockActiveNow,
+            mockTestState = _focusModePrefs.mockTestState,
+            offlineBlockingNow = offlineBlockingNow,
             nowEpochMs = nowEpoch
         )
         _activeStatusSummary.value = statusLabel
@@ -217,7 +223,9 @@ class BlockingStateStore @Inject constructor(
             prevBedtime != bedtimeActiveNow ||
             prevBreak != pomodoroBreakActiveNow ||
             prevQuickFocus != quickFocusActive ||
-            prevExamLock != examLockActiveNow
+            prevExamLock != examLockActiveNow ||
+            prevMockTest != mockTestActiveNow ||
+            prevOffline != offlineBlockingNow
         if (stateChanged) {
             _blockingStateVersion.value = _blockingStateVersion.value + 1L
         }
@@ -261,8 +269,15 @@ class BlockingStateStore @Inject constructor(
 
     @Volatile private var bedtimeActiveNow: Boolean = false
     @Volatile private var pomodoroBreakActiveNow: Boolean = false
+    @Volatile private var mockTestActiveNow: Boolean = false
+    @Volatile private var offlineBlockingNow: Boolean = false
 
     fun isBlocked(packageName: String): Boolean {
+        if (mockTestActiveNow) {
+            if (isEssentialPackage(packageName)) return false
+            if (_focusModePrefs.mockTestState.allowCalculator && isCalculatorPackage(packageName)) return false
+            return true
+        }
         if (pomodoroBreakActiveNow) return false
         if (packageName in blockedPackages) return true
         if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
@@ -275,6 +290,11 @@ class BlockingStateStore @Inject constructor(
     }
 
     fun reasonFor(packageName: String): String? {
+        if (mockTestActiveNow) {
+            if (isEssentialPackage(packageName)) return null
+            if (_focusModePrefs.mockTestState.allowCalculator && isCalculatorPackage(packageName)) return null
+            return "Exam Hall · ${_focusModePrefs.mockTestState.examLabel}"
+        }
         if (pomodoroBreakActiveNow) return null
         activeRuleNames[packageName]?.let { return it }
         if (allowlistActive && packageName !in allowedPackages && !isEssentialPackage(packageName)) {
@@ -294,13 +314,16 @@ class BlockingStateStore @Inject constructor(
             prefs.isQuickFocusActive() ||
             prefs.isPomodoroStudyActive(nowEpochMs) ||
             prefs.isBedtimeActive(nowEpochMs) ||
-            prefs.isExamLockActive(nowEpochMs)
+            prefs.isExamLockActive(nowEpochMs) ||
+            prefs.isMockTestActive(nowEpochMs)
     }
 
     fun isShortFormShieldEnforced(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
         val prefs = _focusModePrefs
         // Keep Reels/Shorts strictly blocked even during Pomodoro breaks ("no-reel break").
-        return prefs.shortFormBlockerEnabled || prefs.isPomodoroBreakActive(nowEpochMs)
+        return prefs.shortFormBlockerEnabled ||
+            prefs.isPomodoroBreakActive(nowEpochMs) ||
+            prefs.isMockTestActive(nowEpochMs)
     }
 
     fun isEmergencyUnlockActiveMemory(): Boolean = false
@@ -312,8 +335,8 @@ class BlockingStateStore @Inject constructor(
 
     fun isUninstallProtectionActive(): Boolean {
         val nowEpoch = System.currentTimeMillis()
-        // Hard Exam Lock strictly overrides even the monthly unlock pass until the date passes.
-        if (_focusModePrefs.isExamLockActive(nowEpoch)) return true
+        // Hard Exam Lock and active Mock Test strictly override even the monthly unlock pass.
+        if (_focusModePrefs.isExamLockActive(nowEpoch) || _focusModePrefs.isMockTestActive(nowEpoch)) return true
         val monthlyUnlockActive = SecurityStateStore.isUninstallUnlockWindowActive(
             untilEpochMs = uninstallUnlockUntilEpochMs,
             nowEpochMs = nowEpoch
@@ -370,6 +393,11 @@ class BlockingStateStore @Inject constructor(
                 packageName.startsWith("com.android.inputmethod", ignoreCase = true) ||
                 packageName.contains(".dialer", ignoreCase = true) ||
                 packageName.contains("incallui", ignoreCase = true)
+        }
+
+        fun isCalculatorPackage(packageName: String): Boolean {
+            val lower = packageName.lowercase()
+            return lower.contains("calculator") || lower == "com.sec.android.app.popupcalculator"
         }
 
         internal data class Evaluation(
@@ -448,8 +476,17 @@ class BlockingStateStore @Inject constructor(
             quickFocusRemainingMin: Int,
             quickFocusActive: Boolean,
             examLockActive: Boolean,
+            mockTestState: com.focuslock.service.study.MockTestState = com.focuslock.service.study.MockTestState(),
+            offlineBlockingNow: Boolean = false,
             nowEpochMs: Long
         ): Pair<String?, String?> {
+            if (com.focuslock.service.study.MockTestEngine.isRunning(mockTestState, nowEpochMs)) {
+                val compact = com.focuslock.service.study.MockTestEngine.formatCompactRemaining(
+                    com.focuslock.service.study.MockTestEngine.remainingSeconds(mockTestState, nowEpochMs)
+                )
+                val hint = if (mockTestState.forceOffline) "Zero-Internet active · Stay in Exam Hall" else "Stay in Exam Hall until timer ends"
+                return "EXAM HALL · $compact" to hint
+            }
             if (pomodoroBreakActive) {
                 val mins = ((pomodoroState.remainingSeconds(nowEpochMs) + 59) / 60).coerceAtLeast(1)
                 return "BREAK · ${mins}M" to "Study resumes in ${mins}m"
@@ -459,7 +496,8 @@ class BlockingStateStore @Inject constructor(
             ) {
                 val mins = ((pomodoroState.remainingSeconds(nowEpochMs) + 59) / 60).coerceAtLeast(1)
                 val subject = pomodoroState.subject.trim().ifBlank { "STUDY" }.uppercase()
-                return "$subject · ${mins}M" to "Break starts in ${mins}m"
+                val suffix = if (offlineBlockingNow) " · OFFLINE" else ""
+                return "$subject · ${mins}M$suffix" to "Break starts in ${mins}m"
             }
             if (examLockActive) {
                 return "EXAM LOCK" to "Strict exam lock active"
@@ -488,6 +526,9 @@ class BlockingStateStore @Inject constructor(
             }
             if (quickFocusActive && quickFocusRemainingMin > 0) {
                 return "DEEP FOCUS · ${quickFocusRemainingMin}M" to "Unlocks in ${quickFocusRemainingMin}m"
+            }
+            if (offlineBlockingNow) {
+                return "OFFLINE MODE" to "Open Study Dashboard for Download Allowance"
             }
             return null to null
         }

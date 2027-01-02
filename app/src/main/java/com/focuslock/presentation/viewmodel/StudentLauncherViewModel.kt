@@ -10,6 +10,7 @@ import com.focuslock.data.repository.BlockLogRepository
 import com.focuslock.domain.model.AppInfo
 import com.focuslock.presentation.ui.launcher.LauncherAppItem
 import com.focuslock.presentation.ui.launcher.StudentLauncherHelper
+import com.focuslock.service.FilteringVpnService
 import com.focuslock.service.blocking.AppLaunchTracker
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.blocking.UsageLimitChecker
@@ -17,9 +18,14 @@ import com.focuslock.service.location.LocationStateRefresher
 import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.SecurityStateStore
 import com.focuslock.service.security.StudentLauncherPrefs
+import com.focuslock.service.study.MockTestEngine
+import com.focuslock.service.study.MockTestState
+import com.focuslock.service.study.OfflineDownloadPolicy
+import com.focuslock.service.study.OfflineDownloadState
 import com.focuslock.service.study.PomodoroEngine
 import com.focuslock.service.study.PomodoroPhase
 import com.focuslock.service.study.PomodoroState
+import com.focuslock.util.DndHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +38,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import javax.inject.Inject
+
+data class MockTestCompletionSummary(
+    val examLabel: String,
+    val minutesSeated: Int,
+    val exitAttempts: Int,
+    val completedNaturally: Boolean
+)
 
 data class StudentLauncherUiState(
     val isLoading: Boolean = true,
@@ -50,9 +63,16 @@ data class StudentLauncherUiState(
     val quickFocusRemainingMin: Int = 0,
     val pomodoroState: PomodoroState = PomodoroState(),
     val todayStudyMinutes: Int = 0,
+    val todaySubjectBreakdown: List<Pair<String, Int>> = emptyList(),
     val examLockActive: Boolean = false,
     val streakDays: Int = 0,
-    val isDefaultLauncher: Boolean = false
+    val isDefaultLauncher: Boolean = false,
+    val offlineState: OfflineDownloadState = OfflineDownloadState(),
+    val offlineBlockingNow: Boolean = false,
+    val mockTestState: MockTestState = MockTestState(),
+    val mockTestActive: Boolean = false,
+    val lastCompletedMockSummary: MockTestCompletionSummary? = null,
+    val vpnRunning: Boolean = false
 )
 
 @HiltViewModel
@@ -70,6 +90,7 @@ class StudentLauncherViewModel @Inject constructor(
     private val searchQuery = MutableStateFlow("")
     private val isDefault = MutableStateFlow(StudentLauncherHelper.isDefaultLauncher(context))
     private val todayLaunchCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val mockCompletionSummary = MutableStateFlow<MockTestCompletionSummary?>(null)
 
     private data class BlockingSnapshot(
         val version: Long,
@@ -83,6 +104,7 @@ class StudentLauncherViewModel @Inject constructor(
         val focusPrefs: FocusModePrefs,
         val launcherPrefs: StudentLauncherPrefs,
         val todayStudyMinutes: Int,
+        val todaySubjectBreakdown: List<Pair<String, Int>>,
         val streakDays: Int,
         val quickFocusRemaining: Int
     )
@@ -114,6 +136,7 @@ class StudentLauncherViewModel @Inject constructor(
             focusPrefs = focusPrefs,
             launcherPrefs = launcherPrefs,
             todayStudyMinutes = StudentLauncherHelper.sumTodayStudyMinutes(sessions),
+            todaySubjectBreakdown = StudentLauncherHelper.summarizeTodayBySubject(sessions),
             streakDays = computeStreak(dailyCounts.map { it.day }),
             quickFocusRemaining = quickRemaining
         )
@@ -135,21 +158,32 @@ class StudentLauncherViewModel @Inject constructor(
         val launchCounts: Map<String, Int>
     )
 
+    private val transientFlow = combine(
+        mockCompletionSummary,
+        FilteringVpnService.isRunning
+    ) { summary, vpnRunning ->
+        summary to vpnRunning
+    }
+
     val uiState: StateFlow<StudentLauncherUiState> = combine(
         uiContextFlow,
         blockingSnapshotFlow,
-        studySnapshotFlow
-    ) { inputs, blocking, study ->
+        studySnapshotFlow,
+        transientFlow
+    ) { inputs, blocking, study, (completionSummary, vpnRunning) ->
         val nowEpoch = System.currentTimeMillis()
         val allowlistActive = blocking.allowlistInfo != null
         val examLockActive = study.focusPrefs.isExamLockActive(nowEpoch)
+        val mockTestActive = study.focusPrefs.isMockTestActive(nowEpoch)
+        val offlineBlockingNow = study.focusPrefs.isZeroInternetBlockingNow(nowEpoch)
         val pomodoroBreak = study.focusPrefs.isPomodoroBreakActive(nowEpoch)
         val strictHideLocked = blocking.activeRules > 0 ||
             study.focusPrefs.isQuickFocusActive() ||
             study.focusPrefs.isPomodoroStudyActive(nowEpoch) ||
             study.focusPrefs.isBedtimeActive(nowEpoch) ||
-            examLockActive
-        // Always enforce hiding while any rule/focus/study/bedtime/exam lock is active.
+            examLockActive ||
+            mockTestActive
+        // Always enforce hiding while any rule/focus/study/bedtime/exam/mock lock is active.
         val effectiveHideBlocked = strictHideLocked || study.launcherPrefs.hideBlockedInDrawer
 
         val maxHomeApps = StudentLauncherHelper.maxHomeAppsForStyle(study.launcherPrefs.launcherStyle)
@@ -165,7 +199,8 @@ class StudentLauncherViewModel @Inject constructor(
                 packageName = pkg,
                 focusPrefs = study.focusPrefs,
                 launchCounts = inputs.launchCounts,
-                pomodoroBreakActive = pomodoroBreak
+                pomodoroBreakActive = pomodoroBreak,
+                mockTestActive = mockTestActive
             )
         }
         val essentialPredicate: (String) -> Boolean = { BlockingStateStore.isEssentialPackage(it) }
@@ -206,9 +241,20 @@ class StudentLauncherViewModel @Inject constructor(
             quickFocusRemainingMin = study.quickFocusRemaining,
             pomodoroState = study.focusPrefs.pomodoroState,
             todayStudyMinutes = study.todayStudyMinutes,
+            todaySubjectBreakdown = study.todaySubjectBreakdown,
             examLockActive = examLockActive,
             streakDays = study.streakDays,
-            isDefaultLauncher = inputs.isDefaultHome
+            isDefaultLauncher = inputs.isDefaultHome,
+            offlineState = OfflineDownloadPolicy.normalize(
+                study.focusPrefs.offlineState,
+                OfflineDownloadPolicy.dayKey(nowEpoch),
+                nowEpoch
+            ),
+            offlineBlockingNow = offlineBlockingNow,
+            mockTestState = study.focusPrefs.mockTestState,
+            mockTestActive = mockTestActive,
+            lastCompletedMockSummary = completionSummary,
+            vpnRunning = vpnRunning
         )
     }.stateIn(
         scope = viewModelScope,
@@ -242,8 +288,9 @@ class StudentLauncherViewModel @Inject constructor(
     }
 
     /**
-     * Called on every minute boundary and resume so schedule endings, Bedtime endings,
-     * Pomodoro Study->Break transitions, and daily limit resets update app visibility live.
+     * Called on every minute boundary (or every second during Pomodoro/Offline Window/Mock Test)
+     * so schedules, Bedtime endings, Pomodoro transitions, download allowances, and Mock Test
+     * completion update app visibility and VPN state live.
      */
     fun onMinuteTick() {
         blockingStateStore.refresh()
@@ -252,7 +299,10 @@ class StudentLauncherViewModel @Inject constructor(
             todayLaunchCounts.value = counts
 
             val nowEpoch = System.currentTimeMillis()
-            val currentPomo = blockingStateStore.focusModePrefs.pomodoroState
+            val currentPrefs = blockingStateStore.focusModePrefs
+
+            // 1. Pomodoro progression
+            val currentPomo = currentPrefs.pomodoroState
             val (nextPomo, completedMinutes) = PomodoroEngine.advanceIfDue(currentPomo, nowEpoch)
             if (nextPomo != currentPomo) {
                 if (completedMinutes != null && completedMinutes > 0) {
@@ -260,6 +310,34 @@ class StudentLauncherViewModel @Inject constructor(
                 }
                 securityStateStore.updatePomodoroState(nextPomo)
                 blockingStateStore.refresh()
+            }
+
+            // 2. Offline download allowance expiration / daily rollover
+            val offlineChanged = securityStateStore.syncOfflineStateIfDue(nowEpoch)
+            if (offlineChanged) {
+                blockingStateStore.refresh()
+                val shouldBlock = blockingStateStore.focusModePrefs.isZeroInternetBlockingNow(nowEpoch)
+                FilteringVpnService.refreshMode(context, shouldBlock)
+            }
+
+            // 3. Mock Test natural completion
+            val prevMock = currentPrefs.mockTestState
+            if (prevMock.active && !MockTestEngine.isRunning(prevMock, nowEpoch)) {
+                val (completed, doneMins) = securityStateStore.completeMockTestIfDue(nowEpoch)
+                if (completed) {
+                    if (prevMock.strictDnd) {
+                        DndHelper.setStudyDndActive(context, false)
+                    }
+                    blockingStateStore.refresh()
+                    val shouldStillBlock = blockingStateStore.focusModePrefs.isZeroInternetBlockingNow(nowEpoch)
+                    FilteringVpnService.refreshMode(context, shouldStillBlock)
+                    mockCompletionSummary.value = MockTestCompletionSummary(
+                        examLabel = prevMock.examLabel,
+                        minutesSeated = doneMins ?: prevMock.durationMinutes,
+                        exitAttempts = prevMock.exitAttempts,
+                        completedNaturally = true
+                    )
+                }
             }
         }
     }
@@ -373,12 +451,123 @@ class StudentLauncherViewModel @Inject constructor(
         }
     }
 
+    fun setZeroInternetEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setZeroInternetEnabled(enabled)
+            val nowEpoch = System.currentTimeMillis()
+            val prefs = blockingStateStore.focusModePrefs
+            val mockForceOffline = prefs.isMockTestActive(nowEpoch) && prefs.mockTestState.forceOffline
+            val shouldBlock = enabled || mockForceOffline
+            blockingStateStore.refresh()
+            FilteringVpnService.refreshMode(context, shouldBlock)
+        }
+    }
+
+    fun setOfflineDailyAllowanceMinutes(minutes: Int) {
+        viewModelScope.launch {
+            securityStateStore.setOfflineDailyAllowanceMinutes(minutes)
+            blockingStateStore.refresh()
+        }
+    }
+
+    fun startOfflineDownloadWindow(minutes: Int, onExhausted: () -> Unit = {}) {
+        viewModelScope.launch {
+            val started = securityStateStore.startOfflineDownloadWindow(minutes)
+            blockingStateStore.refresh()
+            if (started) {
+                val prefs = blockingStateStore.focusModePrefs
+                val mockForceOffline = prefs.isMockTestActive() && prefs.mockTestState.forceOffline
+                FilteringVpnService.refreshMode(context, mockForceOffline)
+            } else {
+                onExhausted()
+            }
+        }
+    }
+
+    fun stopOfflineDownloadWindow() {
+        viewModelScope.launch {
+            securityStateStore.stopOfflineDownloadWindow()
+            blockingStateStore.refresh()
+            val prefs = blockingStateStore.focusModePrefs
+            val shouldBlock = prefs.offlineState.zeroInternetEnabled ||
+                (prefs.isMockTestActive() && prefs.mockTestState.forceOffline)
+            FilteringVpnService.refreshMode(context, shouldBlock)
+        }
+    }
+
+    fun startMockTest(
+        examLabel: String,
+        durationMinutes: Int,
+        forceOffline: Boolean = true,
+        strictDnd: Boolean = true,
+        allowCalculator: Boolean = false
+    ) {
+        viewModelScope.launch {
+            mockCompletionSummary.value = null
+            securityStateStore.startMockTest(
+                examLabel = examLabel,
+                durationMinutes = durationMinutes,
+                forceOffline = forceOffline,
+                strictDnd = strictDnd,
+                allowCalculator = allowCalculator
+            )
+            if (strictDnd) {
+                DndHelper.setStudyDndActive(context, true)
+            }
+            blockingStateStore.refresh()
+            if (forceOffline) {
+                FilteringVpnService.refreshMode(context, true)
+            }
+        }
+    }
+
+    fun recordMockExitAttempt() {
+        viewModelScope.launch {
+            securityStateStore.recordMockExitAttempt()
+        }
+    }
+
+    fun finishMockTest(recordMinutes: Boolean = true) {
+        viewModelScope.launch {
+            val prev = blockingStateStore.focusModePrefs.mockTestState
+            val mins = securityStateStore.finishMockTest(recordMinutes = recordMinutes)
+            if (prev.strictDnd) {
+                DndHelper.setStudyDndActive(context, false)
+            }
+            blockingStateStore.refresh()
+            val offlineState = blockingStateStore.focusModePrefs.offlineState
+            val shouldStillBlock = OfflineDownloadPolicy.shouldBlockAllInternet(
+                state = offlineState,
+                mockTestForceOffline = false
+            )
+            FilteringVpnService.refreshMode(context, shouldStillBlock)
+            mockCompletionSummary.value = MockTestCompletionSummary(
+                examLabel = prev.examLabel,
+                minutesSeated = mins,
+                exitAttempts = prev.exitAttempts,
+                completedNaturally = false
+            )
+        }
+    }
+
+    fun dismissMockSummary() {
+        mockCompletionSummary.value = null
+    }
+
     private fun isEffectivelyBlocked(
         packageName: String,
         focusPrefs: FocusModePrefs,
         launchCounts: Map<String, Int>,
-        pomodoroBreakActive: Boolean
+        pomodoroBreakActive: Boolean,
+        mockTestActive: Boolean = false
     ): Boolean {
+        if (mockTestActive) {
+            if (BlockingStateStore.isEssentialPackage(packageName)) return false
+            if (focusPrefs.mockTestState.allowCalculator && BlockingStateStore.isCalculatorPackage(packageName)) {
+                return false
+            }
+            return true
+        }
         if (pomodoroBreakActive) return false
         if (BlockingStateStore.isEssentialPackage(packageName)) return false
         if (blockingStateStore.isBlocked(packageName)) return true

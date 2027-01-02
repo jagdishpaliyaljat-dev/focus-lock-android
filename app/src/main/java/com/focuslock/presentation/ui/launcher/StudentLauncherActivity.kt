@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -21,6 +23,7 @@ import androidx.core.view.WindowCompat
 import com.focuslock.presentation.ui.theme.FocusLockTheme
 import com.focuslock.presentation.viewmodel.StudentLauncherViewModel
 import com.focuslock.service.BlockingForegroundService
+import com.focuslock.service.FilteringVpnService
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
@@ -34,6 +37,8 @@ class StudentLauncherActivity : ComponentActivity() {
 
     private val viewModel: StudentLauncherViewModel by viewModels()
     private var drawerOpen by mutableStateOf(false)
+    private var homeResetSignal by mutableIntStateOf(0)
+    private var pendingVpnAction: (() -> Unit)? = null
 
     private val defaultLauncherResult = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -41,6 +46,17 @@ class StudentLauncherActivity : ComponentActivity() {
         viewModel.refreshApps()
         if (result.resultCode != Activity.RESULT_OK && !StudentLauncherHelper.isDefaultLauncher(this)) {
             StudentLauncherHelper.openDefaultLauncherSettings(this)
+        }
+    }
+
+    private val vpnPermissionResult = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val action = pendingVpnAction
+        pendingVpnAction = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            FilteringVpnService.start(this, offlineMode = true)
+            action?.invoke()
         }
     }
 
@@ -72,11 +88,36 @@ class StudentLauncherActivity : ComponentActivity() {
                 StudentLauncherScreen(
                     viewModel = viewModel,
                     drawerOpen = drawerOpen,
+                    homeResetSignal = homeResetSignal,
                     onSetDrawerOpen = { drawerOpen = it },
                     onRequestDefaultLauncher = { requestDefaultLauncher() },
+                    onRequestVpnPermission = { onGranted -> ensureVpnPermission(onGranted) },
+                    onKeepScreenOnChanged = { keepOn -> applyKeepScreenOn(keepOn) },
                     onDarkAppearanceChanged = { isDark -> applySystemBarContrast(isDark) }
                 )
             }
+        }
+    }
+
+    private fun ensureVpnPermission(onGranted: () -> Unit) {
+        val prepare = FilteringVpnService.prepareIntent(this)
+        if (prepare == null) {
+            onGranted()
+        } else {
+            pendingVpnAction = onGranted
+            runCatching { vpnPermissionResult.launch(prepare) }
+                .onFailure {
+                    pendingVpnAction = null
+                    onGranted()
+                }
+        }
+    }
+
+    private fun applyKeepScreenOn(keepOn: Boolean) {
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -91,6 +132,7 @@ class StudentLauncherActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Pressing the hardware/gesture Home button always collapses back to the calm Home screen.
         drawerOpen = false
+        homeResetSignal += 1
         viewModel.clearSearch()
         viewModel.onMinuteTick()
         viewModel.refreshApps()

@@ -210,6 +210,37 @@ object StudentLauncherHelper {
         return total
     }
 
+    /** Groups [today]'s completed study minutes by subject, sorted descending by time. */
+    fun summarizeTodayBySubject(
+        records: List<StudySessionRecord>,
+        today: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<Pair<String, Int>> {
+        val totals = LinkedHashMap<String, Int>()
+        for (record in records) {
+            val recordDate = Instant.ofEpochMilli(record.endedAtEpochMs).atZone(zoneId).toLocalDate()
+            if (recordDate == today) {
+                val subject = record.subject.trim().ifBlank { "General Study" }
+                totals[subject] = (totals[subject] ?: 0) + record.minutes.coerceAtLeast(0)
+            }
+        }
+        return totals.entries
+            .filter { it.value > 0 }
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
+    }
+
+    fun openCalculator(context: Context): Boolean {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_APP_CALCULATOR)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     /** Picks calm, study-friendly default pinned apps when the user hasn't customized pins yet. */
     fun pickDefaultPinnedPackages(apps: List<AppInfo>, maxCount: Int = MAX_PINNED_APPS): List<String> {
         if (apps.isEmpty()) return emptyList()

@@ -195,6 +195,43 @@ class BlockingStateStoreTest {
         assertTrue("com.google.android.keep" in result.allowedPackages)
     }
 
+    @Test
+    fun mockTestAndOfflineModeStatusPriority() {
+        val now = 1_700_000_000_000L
+        val mock = com.focuslock.service.study.MockTestEngine.startMock("JEE Main", 180, forceOffline = true, nowEpochMs = now)
+        val (mockLabel, mockHint) = BlockingStateStore.computeStatusAndHint(
+            activeRules = emptyList(),
+            allowlistActive = false,
+            bedtimeActive = true,
+            bedtimeEndMinute = 390,
+            pomodoroBreakActive = true,
+            pomodoroState = com.focuslock.service.study.PomodoroState(),
+            quickFocusRemainingMin = 0,
+            quickFocusActive = false,
+            examLockActive = false,
+            mockTestState = mock,
+            offlineBlockingNow = true,
+            nowEpochMs = now
+        )
+        assertEquals("EXAM HALL · 3H", mockLabel)
+        assertTrue(mockHint!!.contains("Zero-Internet"))
+
+        val (offlineLabel, _) = BlockingStateStore.computeStatusAndHint(
+            activeRules = emptyList(),
+            allowlistActive = false,
+            bedtimeActive = false,
+            bedtimeEndMinute = 390,
+            pomodoroBreakActive = false,
+            pomodoroState = com.focuslock.service.study.PomodoroState(),
+            quickFocusRemainingMin = 0,
+            quickFocusActive = false,
+            examLockActive = false,
+            offlineBlockingNow = true,
+            nowEpochMs = now
+        )
+        assertEquals("OFFLINE MODE", offlineLabel)
+    }
+
     private fun rule(
         name: String,
         packages: List<String>,
