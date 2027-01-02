@@ -78,6 +78,7 @@ class StudentLauncherViewModelTest {
             activities = arrayOf(actInfo)
         }
         shadowPm.installPackage(pkgInfo)
+        shadowPm.addOrUpdateActivity(actInfo)
         val filter = IntentFilter(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
