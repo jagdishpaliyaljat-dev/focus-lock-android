@@ -47,13 +47,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import com.focuslock.presentation.ui.theme.tabular
 import com.focuslock.presentation.viewmodel.StudentLauncherUiState
 import com.focuslock.service.study.PomodoroPhase
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -476,13 +472,7 @@ fun IosAppLibraryContent(
     onAppClick: (LauncherAppItem) -> Unit,
     onAppLongClick: (LauncherAppItem) -> Unit
 ) {
-    val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(Unit) {
-        delay(80)
-        runCatching { focusRequester.requestFocus() }
-    }
 
     Column(
         modifier = Modifier
@@ -538,9 +528,7 @@ fun IosAppLibraryContent(
                                 }
                             }
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 if (state.searchQuery.isNotEmpty()) {
