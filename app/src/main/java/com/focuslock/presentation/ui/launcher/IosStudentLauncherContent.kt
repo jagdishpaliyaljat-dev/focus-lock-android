@@ -141,14 +141,29 @@ fun IosHomeContent(
                 .padding(top = 12.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Dynamic Island live focus pill
-            DynamicIslandPill(
-                label = islandLabel,
-                active = active || studyActive,
-                palette = palette,
-                trailingText = islandTrailing,
-                onClick = onIslandClick
-            )
+            // 1. Dynamic Island live focus pill + discreet Customize trigger
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.align(Alignment.Center)) {
+                    DynamicIslandPill(
+                        label = islandLabel,
+                        active = active || studyActive,
+                        palette = palette,
+                        trailingText = islandTrailing,
+                        onClick = onIslandClick
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "Customize launcher",
+                    tint = palette.muted,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenSettings)
+                        .padding(7.dp)
+                )
+            }
 
             Spacer(Modifier.height(20.dp))
 
@@ -283,53 +298,9 @@ fun IosHomeContent(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(20.dp))
 
-            // 4. Full-Width Focus Goal Glass Widget
-            IosGlassCard(
-                palette = palette,
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp,
-                contentPadding = 14.dp,
-                onClick = onGoalClick
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (state.allowlistActive) "STUDY ROOM GOAL" else "FOCUS GOAL",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                            color = palette.accent
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = state.prefs.dailyStudyGoal.ifBlank { "Tap to set today's study target" },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (state.prefs.dailyStudyGoal.isBlank()) FontWeight.Normal else FontWeight.Medium
-                            ),
-                            color = if (state.prefs.dailyStudyGoal.isBlank()) palette.muted else palette.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Customize launcher",
-                        tint = palette.muted,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenSettings)
-                            .padding(7.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-
-            // 5. Dynamic 4-Column iOS Squircle App Grid (blocked apps vanish automatically & return on unlock)
+            // 4. Dynamic 4-Column iOS Squircle App Grid (blocked apps vanish automatically & return on unlock)
             if (state.allowlistActive) {
                 Text(
                     text = "ALLOWED FOR STUDY",

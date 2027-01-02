@@ -862,24 +862,6 @@ private fun MinimalHomeContent(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-
-        // Single calm daily study intention
-        val goalText = state.prefs.dailyStudyGoal.ifBlank { "Tap to set today's focus goal" }
-        Text(
-            text = goalText,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = if (state.prefs.dailyStudyGoal.isBlank()) FontWeight.Normal else FontWeight.Medium
-            ),
-            color = if (state.prefs.dailyStudyGoal.isBlank()) P.mutedLight else P.inkSoft,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onGoalClick)
-                .padding(vertical = 4.dp)
-        )
-
         Spacer(Modifier.weight(1f))
 
         // Dynamic text-only pinned study apps list (blocked apps vanish automatically & return on unlock)
