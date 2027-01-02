@@ -14,6 +14,7 @@ import com.focuslock.service.security.FocusModePrefs
 import com.focuslock.service.security.PinHasher
 import com.focuslock.service.security.PolicyGuard
 import com.focuslock.service.security.SecurityStateStore
+import com.focuslock.service.security.StudentLauncherPrefs
 import com.focuslock.service.security.UninstallProtectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,18 @@ class SettingsViewModel @Inject constructor(
     val focusModePrefs: StateFlow<FocusModePrefs> =
         securityStateStore.focusModePrefsFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FocusModePrefs())
+
+    /** Live Student Launcher settings (pinned apps, drawer hiding, exam countdown). */
+    val studentLauncherPrefs: StateFlow<StudentLauncherPrefs> =
+        securityStateStore.studentLauncherPrefsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), StudentLauncherPrefs())
+
+    fun setLauncherHideBlocked(hide: Boolean) {
+        viewModelScope.launch {
+            securityStateStore.setLauncherHideBlocked(hide)
+            _message.value = if (hide) "Distracting apps hidden in Student Launcher." else "Blocked apps shown as locked in Student Launcher."
+        }
+    }
 
     /** Live uninstall protection state (ON/OFF + once-per-month unlock quota). */
     val uninstallProtection: StateFlow<UninstallProtectionState> =

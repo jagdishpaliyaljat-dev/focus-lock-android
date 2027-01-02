@@ -57,6 +57,20 @@ private val KEY_EXAM_LOCK_UNTIL_EPOCH = longPreferencesKey("exam_lock_until_epoc
 private val KEY_POMODORO_STATE_JSON = stringPreferencesKey("pomodoro_state_json")
 private val KEY_STUDY_SESSIONS_JSON = stringPreferencesKey("study_sessions_json")
 
+private val KEY_LAUNCHER_PINNED_JSON = stringPreferencesKey("student_launcher_pinned_json")
+private val KEY_LAUNCHER_HIDE_BLOCKED = booleanPreferencesKey("student_launcher_hide_blocked")
+private val KEY_LAUNCHER_EXAM_NAME = stringPreferencesKey("student_launcher_exam_name")
+private val KEY_LAUNCHER_EXAM_DATE_ISO = stringPreferencesKey("student_launcher_exam_date_iso")
+private val KEY_LAUNCHER_DAILY_GOAL = stringPreferencesKey("student_launcher_daily_goal")
+
+data class StudentLauncherPrefs(
+    val pinnedPackages: List<String> = emptyList(),
+    val hideBlockedInDrawer: Boolean = true,
+    val examName: String = "",
+    val examDateIso: String = "",
+    val dailyStudyGoal: String = ""
+)
+
 @Serializable
 data class StudySessionRecord(
     val subject: String,
@@ -432,6 +446,46 @@ class SecurityStateStore @Inject constructor(
 
     suspend fun stopQuickFocus() {
         context.securityDataStore.edit { it.remove(KEY_QUICK_FOCUS_UNTIL_ELAPSED) }
+    }
+
+    val studentLauncherPrefsFlow: Flow<StudentLauncherPrefs> = context.securityDataStore.data.map { prefs ->
+        val rawPins = prefs[KEY_LAUNCHER_PINNED_JSON]
+        val pins = if (rawPins.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { json.decodeFromString<List<String>>(rawPins) }.getOrDefault(emptyList())
+        }
+        StudentLauncherPrefs(
+            pinnedPackages = pins,
+            hideBlockedInDrawer = prefs[KEY_LAUNCHER_HIDE_BLOCKED] ?: true,
+            examName = prefs[KEY_LAUNCHER_EXAM_NAME].orEmpty(),
+            examDateIso = prefs[KEY_LAUNCHER_EXAM_DATE_ISO].orEmpty(),
+            dailyStudyGoal = prefs[KEY_LAUNCHER_DAILY_GOAL].orEmpty()
+        )
+    }
+
+    suspend fun setLauncherPinnedPackages(packages: List<String>) {
+        val clean = packages.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(6)
+        context.securityDataStore.edit { prefs ->
+            prefs[KEY_LAUNCHER_PINNED_JSON] = json.encodeToString(clean)
+        }
+    }
+
+    suspend fun setLauncherHideBlocked(hide: Boolean) {
+        context.securityDataStore.edit { it[KEY_LAUNCHER_HIDE_BLOCKED] = hide }
+    }
+
+    suspend fun setLauncherExamGoal(examName: String, examDateIso: String) {
+        context.securityDataStore.edit {
+            it[KEY_LAUNCHER_EXAM_NAME] = examName.trim().take(40)
+            it[KEY_LAUNCHER_EXAM_DATE_ISO] = examDateIso.trim().take(16)
+        }
+    }
+
+    suspend fun setLauncherDailyGoal(goal: String) {
+        context.securityDataStore.edit {
+            it[KEY_LAUNCHER_DAILY_GOAL] = goal.trim().take(80)
+        }
     }
 
     val uninstallProtectionStateFlow: Flow<UninstallProtectionState> = context.securityDataStore.data.map { prefs ->

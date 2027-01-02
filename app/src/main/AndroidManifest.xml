@@ -69,6 +69,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Optional Minimal Text-Only Student Home Launcher -->
+        <activity
+            android:name=".presentation.ui.launcher.StudentLauncherActivity"
+            android:exported="true"
+            android:label="@string/student_launcher_name"
+            android:theme="@style/Theme.FocusLock"
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Lock Overlay -->
         <activity
             android:name=".presentation.ui.lockscreen.LockOverlayActivity"

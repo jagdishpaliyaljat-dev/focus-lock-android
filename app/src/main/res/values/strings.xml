@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Focus Lock</string>
+    <string name="student_launcher_name">Focus Lock Home</string>
 
     <!-- Onboarding Permissions -->
     <string name="onboarding_title">Welcome to Focus Lock</string>

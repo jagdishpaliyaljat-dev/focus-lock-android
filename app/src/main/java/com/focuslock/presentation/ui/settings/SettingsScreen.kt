@@ -19,17 +19,20 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focuslock.BuildConfig
 import com.focuslock.presentation.ui.components.BrandMark
@@ -75,7 +81,31 @@ fun SettingsScreen(
     val focusPrefs by viewModel.focusModePrefs.collectAsStateWithLifecycle()
     val vpnRunning by FilteringVpnService.isRunning.collectAsStateWithLifecycle()
     val vpnError by FilteringVpnService.lastError.collectAsStateWithLifecycle()
+    val launcherPrefs by viewModel.studentLauncherPrefs.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isDefaultHome by remember {
+        mutableStateOf(com.focuslock.presentation.ui.launcher.StudentLauncherHelper.isDefaultLauncher(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDefaultHome = com.focuslock.presentation.ui.launcher.StudentLauncherHelper.isDefaultLauncher(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val homeRoleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        isDefaultHome = com.focuslock.presentation.ui.launcher.StudentLauncherHelper.isDefaultLauncher(context)
+        if (!isDefaultHome) {
+            com.focuslock.presentation.ui.launcher.StudentLauncherHelper.openDefaultLauncherSettings(context)
+        }
+    }
 
     val vpnPrepareLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -136,6 +166,57 @@ fun SettingsScreen(
                 activeRules = activeRules,
                 onRecheck = { viewModel.refreshProtectionState() }
             )
+
+            // 1b. Student Launcher (optional text-only Home mode)
+            GroupedSection(title = "Student Launcher") {
+                MinimalRow(
+                    title = "Text-only Home mode",
+                    subtitle = if (isDefaultHome) "Active default Home app · calm study list" else "Olauncher-style minimal Home screen",
+                    icon = Icons.Rounded.Home,
+                    iconTint = P.accent,
+                    iconBg = P.accentSoft,
+                    onClick = { com.focuslock.presentation.ui.launcher.StudentLauncherHelper.openLauncherPreview(context) },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CompactButton(
+                                text = "Open",
+                                onClick = { com.focuslock.presentation.ui.launcher.StudentLauncherHelper.openLauncherPreview(context) }
+                            )
+                            if (isDefaultHome) {
+                                StatusPill(text = "Default", active = true)
+                            } else {
+                                CompactButton(
+                                    text = "Set",
+                                    accent = true,
+                                    onClick = {
+                                        val intent = com.focuslock.presentation.ui.launcher.StudentLauncherHelper.createDefaultLauncherIntent(context)
+                                        if (intent != null) {
+                                            runCatching { homeRoleLauncher.launch(intent) }
+                                                .onFailure {
+                                                    com.focuslock.presentation.ui.launcher.StudentLauncherHelper.openDefaultLauncherSettings(context)
+                                                }
+                                        } else {
+                                            com.focuslock.presentation.ui.launcher.StudentLauncherHelper.openDefaultLauncherSettings(context)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+                Hairline(modifier = Modifier.padding(start = 62.dp, end = 16.dp))
+                MinimalRow(
+                    title = "Hide blocked apps in drawer",
+                    subtitle = "Keeps distracting apps out of sight while focusing",
+                    icon = Icons.Rounded.VisibilityOff,
+                    trailing = {
+                        FocusToggle(
+                            checked = launcherPrefs.hideBlockedInDrawer,
+                            onCheckedChange = viewModel::setLauncherHideBlocked
+                        )
+                    }
+                )
+            }
 
             // 2. Shields & Filtering
             GroupedSection(title = "Shields & Filtering") {
