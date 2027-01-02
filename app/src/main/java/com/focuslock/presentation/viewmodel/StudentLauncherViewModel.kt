@@ -71,10 +71,6 @@ class StudentLauncherViewModel @Inject constructor(
     private val isDefault = MutableStateFlow(StudentLauncherHelper.isDefaultLauncher(context))
     private val todayLaunchCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
 
-    init {
-        refreshApps()
-    }
-
     private data class BlockingSnapshot(
         val version: Long,
         val activeRules: Int,
@@ -220,14 +216,28 @@ class StudentLauncherViewModel @Inject constructor(
         initialValue = StudentLauncherUiState()
     )
 
+    init {
+        refreshApps()
+    }
+
+    @Volatile private var appsOverriddenForTesting = false
+
+    internal fun setAppsForTesting(apps: List<AppInfo>) {
+        appsOverriddenForTesting = true
+        installedApps.value = apps
+    }
+
     fun refreshApps() {
         isDefault.value = StudentLauncherHelper.isDefaultLauncher(context)
         blockingStateStore.refresh()
+        if (appsOverriddenForTesting) return
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { queryLaunchableApps() }
             val counts = withContext(Dispatchers.IO) { appLaunchTracker.getAllTodayCounts() }
-            installedApps.value = loaded
-            todayLaunchCounts.value = counts
+            if (!appsOverriddenForTesting) {
+                installedApps.value = loaded
+                todayLaunchCounts.value = counts
+            }
         }
     }
 

@@ -1,14 +1,9 @@
 package com.focuslock.presentation.viewmodel
 
 import android.app.Application
-import android.content.ComponentName
-import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
 import com.focuslock.data.repository.BlockLogRepository
+import com.focuslock.domain.model.AppInfo
 import com.focuslock.service.blocking.AppLaunchTracker
 import com.focuslock.service.blocking.BlockingStateStore
 import com.focuslock.service.blocking.UsageLimitChecker
@@ -36,9 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowPackageManager
 
 /**
  * Verifies that StudentLauncherViewModel hides and automatically restores apps
@@ -61,30 +54,9 @@ class StudentLauncherViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun installFakeApp(shadowPm: ShadowPackageManager, pkg: String, label: String) {
-        val appInfo = ApplicationInfo().apply {
-            packageName = pkg
-            nonLocalizedLabel = label
-        }
-        val actInfo = ActivityInfo().apply {
-            packageName = pkg
-            name = "$pkg.MainActivity"
-            applicationInfo = appInfo
-            exported = true
-        }
-        val resolveInfo = android.content.pm.ResolveInfo().apply {
-            activityInfo = actInfo
-        }
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        shadowPm.addResolveInfoForIntent(launcherIntent, resolveInfo)
-    }
-
     @Test
     fun blockingStateVersionChangeDynamicallyHidesAndRestoresPinnedApp() = runTest(testDispatcher) {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val shadowPm = Shadows.shadowOf(context.packageManager)
-        installFakeApp(shadowPm, "com.instagram.android", "Instagram")
-        installFakeApp(shadowPm, "com.google.android.keep", "Keep Notes")
 
         val blockedSet = mutableSetOf<String>()
         val versionFlow = MutableStateFlow(0L)
@@ -136,12 +108,12 @@ class StudentLauncherViewModelTest {
         )
 
         val collector = launch { vm.uiState.collect {} }
-
-        // Await Dispatchers.IO completion inside init { refreshApps() }.
-        val deadline = System.currentTimeMillis() + 5_000L
-        while (vm.uiState.value.homeApps.size < 2 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
-        }
+        vm.setAppsForTesting(
+            listOf(
+                AppInfo("com.google.android.keep", "Keep Notes", false),
+                AppInfo("com.instagram.android", "Instagram", false)
+            )
+        )
 
         // Initially unlocked: both pinned apps visible on Home & Drawer.
         assertEquals(
