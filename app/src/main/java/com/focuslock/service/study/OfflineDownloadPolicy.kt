@@ -100,10 +100,11 @@ object OfflineDownloadPolicy {
 
     fun remainingDailyAllowanceSeconds(
         state: OfflineDownloadState,
-        todayKey: String = dayKey(nowEpochMs),
+        todayKey: String? = null,
         nowEpochMs: Long = System.currentTimeMillis()
     ): Int {
-        val normalized = normalize(state, todayKey, nowEpochMs)
+        val resolvedDay = todayKey ?: dayKey(nowEpochMs)
+        val normalized = normalize(state, resolvedDay, nowEpochMs)
         val dailyCapSeconds = normalized.dailyAllowanceMinutes * 60
         val baseRemaining = (dailyCapSeconds - normalized.usedAllowanceSecondsToday).coerceAtLeast(0)
         if (!isAllowanceWindowActive(normalized, nowEpochMs)) return baseRemaining
@@ -133,16 +134,17 @@ object OfflineDownloadPolicy {
     fun startAllowanceWindow(
         state: OfflineDownloadState,
         requestedMinutes: Int,
-        todayKey: String = dayKey(nowEpochMs),
+        todayKey: String? = null,
         nowEpochMs: Long = System.currentTimeMillis()
     ): OfflineDownloadState? {
-        val normalized = normalize(state, todayKey, nowEpochMs)
+        val resolvedDay = todayKey ?: dayKey(nowEpochMs)
+        val normalized = normalize(state, resolvedDay, nowEpochMs)
         val settled = if (isAllowanceWindowActive(normalized, nowEpochMs)) {
-            stopAllowanceWindow(normalized, todayKey, nowEpochMs)
+            stopAllowanceWindow(normalized, resolvedDay, nowEpochMs)
         } else {
             normalized
         }
-        val remainingSec = remainingDailyAllowanceSeconds(settled, todayKey, nowEpochMs)
+        val remainingSec = remainingDailyAllowanceSeconds(settled, resolvedDay, nowEpochMs)
         if (remainingSec < 30) return null
         val requestedSec = requestedMinutes.coerceIn(1, MAX_DAILY_ALLOWANCE_MIN) * 60
         val grantSec = minOf(requestedSec, remainingSec)
@@ -155,10 +157,11 @@ object OfflineDownloadPolicy {
     /** Stops the active download window early and banks unused seconds for later today. */
     fun stopAllowanceWindow(
         state: OfflineDownloadState,
-        todayKey: String = dayKey(nowEpochMs),
+        todayKey: String? = null,
         nowEpochMs: Long = System.currentTimeMillis()
     ): OfflineDownloadState {
-        val normalized = normalize(state, todayKey, nowEpochMs)
+        val resolvedDay = todayKey ?: dayKey(nowEpochMs)
+        val normalized = normalize(state, resolvedDay, nowEpochMs)
         if (!isAllowanceWindowActive(normalized, nowEpochMs)) {
             return normalized.copy(allowanceStartedAtEpochMs = 0L, allowanceActiveUntilEpochMs = 0L)
         }
