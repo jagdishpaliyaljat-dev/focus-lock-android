@@ -143,6 +143,53 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun toggleBlockedSettingsFeature(featureId: String, blocked: Boolean) {
+        viewModelScope.launch {
+            if (!blocked && focusModePrefs.value.isExamLockActive()) {
+                _message.value = "Locked during Hard Exam Lock."
+                return@launch
+            }
+            securityStateStore.toggleBlockedSettingsFeature(featureId, blocked)
+            val title = com.focuslock.service.security.BlockableSettingsFeature.BY_ID[featureId]?.title ?: "Setting"
+            _message.value = if (blocked) "$title blocked in Mobile Settings." else "$title allowed in Mobile Settings."
+        }
+    }
+
+    fun applySettingsAntiBypassPreset() {
+        viewModelScope.launch {
+            val current = focusModePrefs.value.blockedSettingsFeatures
+            val merged = current + com.focuslock.service.security.BlockableSettingsFeature.ANTI_BYPASS_PRESET_IDS
+            securityStateStore.setBlockedSettingsFeatures(merged)
+            _message.value = "Anti-bypass Settings preset applied (${merged.size} blocked)."
+        }
+    }
+
+    fun clearBlockedSettingsFeatures() {
+        viewModelScope.launch {
+            if (focusModePrefs.value.isExamLockActive()) {
+                _message.value = "Locked during Hard Exam Lock."
+                return@launch
+            }
+            securityStateStore.setBlockedSettingsFeatures(emptySet())
+            _message.value = "All Mobile Settings feature blocks cleared."
+        }
+    }
+
+    fun setSettingsFeaturesOnlyDuringFocus(onlyDuringFocus: Boolean) {
+        viewModelScope.launch {
+            if (onlyDuringFocus && focusModePrefs.value.isExamLockActive()) {
+                _message.value = "Locked during Hard Exam Lock."
+                return@launch
+            }
+            securityStateStore.setSettingsFeaturesOnlyDuringFocus(onlyDuringFocus)
+            _message.value = if (onlyDuringFocus) {
+                "Selected Settings features blocked only during active focus/study."
+            } else {
+                "Selected Settings features blocked always."
+            }
+        }
+    }
+
     fun setAutoDndEnabled(enabled: Boolean) {
         viewModelScope.launch {
             securityStateStore.setAutoDndEnabled(enabled)

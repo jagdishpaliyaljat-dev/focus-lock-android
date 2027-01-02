@@ -389,6 +389,17 @@ fun SettingsScreen(
                 )
             }
 
+            // 2a. Selective Mobile Settings Feature Blocker
+            BlockedSettingsFeaturesCard(
+                blockedFeatureIds = focusPrefs.blockedSettingsFeatures,
+                onlyDuringFocus = focusPrefs.settingsFeaturesOnlyDuringFocus,
+                examLockActive = focusPrefs.isExamLockActive(),
+                onToggleFeature = viewModel::toggleBlockedSettingsFeature,
+                onApplyPreset = viewModel::applySettingsAntiBypassPreset,
+                onClearAll = viewModel::clearBlockedSettingsFeatures,
+                onSetOnlyDuringFocus = viewModel::setSettingsFeaturesOnlyDuringFocus
+            )
+
             // 2b. Study Website Allowlist
             var allowlistInput by remember(focusPrefs.allowedWebsites) {
                 mutableStateOf(focusPrefs.allowedWebsites.sorted().joinToString(", "))

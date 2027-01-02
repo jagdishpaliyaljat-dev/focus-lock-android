@@ -62,6 +62,8 @@ private val KEY_POMODORO_STATE_JSON = stringPreferencesKey("pomodoro_state_json"
 private val KEY_STUDY_SESSIONS_JSON = stringPreferencesKey("study_sessions_json")
 private val KEY_OFFLINE_STATE_JSON = stringPreferencesKey("offline_download_state_json")
 private val KEY_MOCK_TEST_STATE_JSON = stringPreferencesKey("mock_test_state_json")
+private val KEY_BLOCKED_SETTINGS_FEATURES_JSON = stringPreferencesKey("blocked_settings_features_json")
+private val KEY_SETTINGS_FEATURES_ONLY_FOCUS = booleanPreferencesKey("settings_features_only_during_focus")
 
 private val KEY_LAUNCHER_PINNED_JSON = stringPreferencesKey("student_launcher_pinned_json")
 private val KEY_LAUNCHER_HIDE_BLOCKED = booleanPreferencesKey("student_launcher_hide_blocked")
@@ -219,7 +221,9 @@ data class FocusModePrefs(
     val examLockUntilEpochMs: Long = 0L,
     val pomodoroState: PomodoroState = PomodoroState(),
     val offlineState: OfflineDownloadState = OfflineDownloadState(),
-    val mockTestState: MockTestState = MockTestState()
+    val mockTestState: MockTestState = MockTestState(),
+    val blockedSettingsFeatures: Set<String> = emptySet(),
+    val settingsFeaturesOnlyDuringFocus: Boolean = false
 ) {
     fun isQuickFocusActive(nowElapsed: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         val remaining = quickFocusUntilElapsed - nowElapsed
@@ -381,6 +385,15 @@ class SecurityStateStore @Inject constructor(
             runCatching { json.decodeFromString<StoredMockTestState>(rawMock).toDomain() }
                 .getOrDefault(MockTestState())
         }
+        val rawSettingsFeatures = prefs[KEY_BLOCKED_SETTINGS_FEATURES_JSON]
+        val blockedSettingsFeatures = if (rawSettingsFeatures.isNullOrBlank()) {
+            emptySet()
+        } else {
+            runCatching { json.decodeFromString<Set<String>>(rawSettingsFeatures) }
+                .getOrDefault(emptySet())
+                .filter { it in BlockableSettingsFeature.BY_ID }
+                .toSet()
+        }
         FocusModePrefs(
             shortFormBlockerEnabled = prefs[KEY_SHORT_FORM_BLOCKER] ?: true,
             notificationShieldEnabled = prefs[KEY_NOTIFICATION_SHIELD] ?: true,
@@ -402,9 +415,37 @@ class SecurityStateStore @Inject constructor(
             examLockUntilEpochMs = prefs[KEY_EXAM_LOCK_UNTIL_EPOCH] ?: 0L,
             pomodoroState = pomoState,
             offlineState = offlineState,
-            mockTestState = mockTestState
+            mockTestState = mockTestState,
+            blockedSettingsFeatures = blockedSettingsFeatures,
+            settingsFeaturesOnlyDuringFocus = prefs[KEY_SETTINGS_FEATURES_ONLY_FOCUS] ?: false
         )
     }.distinctUntilChanged()
+
+    suspend fun toggleBlockedSettingsFeature(featureId: String, blocked: Boolean) {
+        if (featureId !in BlockableSettingsFeature.BY_ID) return
+        context.securityDataStore.edit { prefs ->
+            val current = prefs[KEY_BLOCKED_SETTINGS_FEATURES_JSON]
+                ?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            if (blocked) current.add(featureId) else current.remove(featureId)
+            val clean = current.filter { it in BlockableSettingsFeature.BY_ID }.toSet()
+            prefs[KEY_BLOCKED_SETTINGS_FEATURES_JSON] = json.encodeToString(clean)
+        }
+    }
+
+    suspend fun setBlockedSettingsFeatures(featureIds: Set<String>) {
+        val clean = featureIds.filter { it in BlockableSettingsFeature.BY_ID }.toSet()
+        context.securityDataStore.edit { prefs ->
+            prefs[KEY_BLOCKED_SETTINGS_FEATURES_JSON] = json.encodeToString(clean)
+        }
+    }
+
+    suspend fun setSettingsFeaturesOnlyDuringFocus(onlyDuringFocus: Boolean) {
+        context.securityDataStore.edit { prefs ->
+            prefs[KEY_SETTINGS_FEATURES_ONLY_FOCUS] = onlyDuringFocus
+        }
+    }
 
     val studySessionsFlow: Flow<List<StudySessionRecord>> = context.securityDataStore.data.map { prefs ->
         val raw = prefs[KEY_STUDY_SESSIONS_JSON]

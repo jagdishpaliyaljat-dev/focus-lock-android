@@ -650,3 +650,163 @@ fun DailyLimitsCard(
         }
     }
 }
+
+/**
+ * Collapsible selector letting users choose individual Mobile Settings features to block
+ * (e.g. Developer options, Private DNS, Date & time, Reset options, Hotspot, Guest mode).
+ * The main Settings homepage and Battery Optimization always stay accessible.
+ */
+@Composable
+fun BlockedSettingsFeaturesCard(
+    blockedFeatureIds: Set<String>,
+    onlyDuringFocus: Boolean,
+    examLockActive: Boolean,
+    onToggleFeature: (String, Boolean) -> Unit,
+    onApplyPreset: () -> Unit,
+    onClearAll: () -> Unit,
+    onSetOnlyDuringFocus: (Boolean) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val features = com.focuslock.service.security.BlockableSettingsFeature.entries
+    val selectedCount = blockedFeatureIds.size
+
+    FocusCard(cornerRadius = 20.dp, contentPadding = 16.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selectedCount > 0) P.accentSoft else P.canvasAlt),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = if (selectedCount > 0) P.accent else P.muted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Block Mobile Settings features",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = P.ink
+                )
+                Text(
+                    text = when {
+                        selectedCount == 0 -> "Select features to lock (Developer, DNS, Reset…)"
+                        onlyDuringFocus -> "$selectedCount of ${features.size} blocked · During focus"
+                        else -> "$selectedCount of ${features.size} blocked · Always"
+                    },
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = if (selectedCount > 0) P.accentDeep else P.muted
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = P.muted
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Hairline()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FocusChip(
+                        text = "Always",
+                        selected = !onlyDuringFocus,
+                        onClick = { onSetOnlyDuringFocus(false) }
+                    )
+                    FocusChip(
+                        text = "During Focus",
+                        selected = onlyDuringFocus,
+                        onClick = { onSetOnlyDuringFocus(true) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactButton(
+                        text = "Anti-bypass preset",
+                        accent = true,
+                        onClick = onApplyPreset
+                    )
+                    if (selectedCount > 0 && !examLockActive) {
+                        CompactButton(
+                            text = "Clear all",
+                            onClick = onClearAll
+                        )
+                    }
+                }
+                Text(
+                    text = if (examLockActive) {
+                        "Hard Exam Lock active — selected Settings blocks cannot be turned off."
+                    } else {
+                        "Settings homepage and Battery Optimization always stay open."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (examLockActive) P.warn else P.mutedLight
+                )
+                features.forEachIndexed { idx, feature ->
+                    val checked = feature.id in blockedFeatureIds
+                    if (idx > 0) Hairline()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (!examLockActive || !checked) {
+                                    onToggleFeature(feature.id, !checked)
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = feature.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (checked) P.ink else P.inkSoft
+                            )
+                            Text(
+                                text = feature.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = P.muted
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        com.focuslock.presentation.ui.components.FocusToggle(
+                            checked = checked,
+                            onCheckedChange = { newVal ->
+                                if (!examLockActive || newVal) {
+                                    onToggleFeature(feature.id, newVal)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

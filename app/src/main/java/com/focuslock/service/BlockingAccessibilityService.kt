@@ -18,6 +18,7 @@ import com.focuslock.service.blocking.MindfulPauseManager
 import com.focuslock.service.blocking.ShortFormBlocker
 import com.focuslock.service.blocking.UsageLimitChecker
 import com.focuslock.service.location.LocationStateRefresher
+import com.focuslock.service.security.SettingsFeatureGuard
 import com.focuslock.service.security.TamperScreenDetector
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -150,11 +151,27 @@ class BlockingAccessibilityService : AccessibilityService() {
             return
         }
 
-        if ((isSettings || isOemSecurity) && uninstallProtectionActive) {
-            val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
-            if (TamperScreenDetector.isSensitiveSettingsScreen(event.className?.toString(), texts)) {
-                bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Focus Lock settings page")
-                return
+        if (isSettings || isOemSecurity) {
+            val checkFeatureGuard = prefs.blockedSettingsFeatures.isNotEmpty() &&
+                (!prefs.settingsFeaturesOnlyDuringFocus || studyOrFocusActive)
+            if (uninstallProtectionActive || checkFeatureGuard) {
+                val texts = collectVisibleTexts(maxNodes = MAX_SETTINGS_NODES)
+                val cls = event.className?.toString()
+                if (uninstallProtectionActive && TamperScreenDetector.isSensitiveSettingsScreen(cls, texts)) {
+                    bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Protected Focus Lock settings page")
+                    return
+                }
+                if (checkFeatureGuard) {
+                    val matchedFeature = SettingsFeatureGuard.findBlockedFeature(
+                        className = cls,
+                        visibleTexts = texts,
+                        blockedFeatureIds = prefs.blockedSettingsFeatures
+                    )
+                    if (matchedFeature != null) {
+                        bouncePackage(packageName, BlockType.SETTINGS_ACCESS, "Blocked setting: ${matchedFeature.title}")
+                        return
+                    }
+                }
             }
             return
         }
